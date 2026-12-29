@@ -1,0 +1,218 @@
+@import "tailwindcss";
+
+/* =====================================================================
+   KOKANARAYANAPALEM PANCHAYATHI — VIDEO-INSPIRED COLOR SYSTEM
+   Extracted directly from the sunlit watercolor village illustration:
+   - Paper canvas: sunlit parchment off-white (#FAF9F3)
+   - Primary accent: paddy forest green (#1B6B3A) & meadow (#4A993A)
+   - Warm accent: marigold saffron ribbon (#D97724)
+   - Structural dark: Gram Sabha chalkboard slate-teal (#223B38)
+   - Earth highlight: bullock cart lane ochre (#C79F62)
+   ===================================================================== */
+
+@theme {
+  --color-paper: #FAF9F3;
+  --color-paper-warm: #F5F1E5;
+  --color-meadow-mist: #EFF5EA;
+  --color-paddy: #1B6B3A;
+  --color-paddy-dark: #14532D;
+  --color-meadow: #4A993A;
+  --color-meadow-soft: #E4F2DD;
+  --color-saffron: #D97724;
+  --color-saffron-deep: #B85D12;
+  --color-saffron-soft: #FDEFE0;
+  --color-chalk: #223B38;
+  --color-chalk-light: #2E4E4A;
+  --color-mist-hill: #6E8A87;
+  --color-ochre: #C49A5C;
+  --color-ochre-soft: #F5EBD7;
+  --color-ink: #162E21;
+  --color-ink-muted: #455B50;
+  --color-hairline: #DFE3D5;
+  --color-alert: #A62B22;
+  --color-alert-soft: #FCEBE9;
+  --color-gold: #F4C44E;
+}
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #FAF9F3;
+  --bg-surface: #FFFFFF;
+  --bg-tint: #EFF5EA;
+  --bg-warm: #F5F1E5;
+  --border-color: #DFE3D5;
+  --text-primary: #162E21;
+  --text-muted: #455B50;
+  --primary: #1B6B3A;
+  --primary-hover: #14532D;
+  --accent-saffron: #D97724;
+  --chalk-surface: #223B38;
+  font-size: 16px;
+}
+
+html[data-text-size="sm"] {
+  font-size: 14.5px;
+}
+html[data-text-size="md"] {
+  font-size: 16px;
+}
+html[data-text-size="lg"] {
+  font-size: 17.5px;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--bg-canvas);
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Font pairings synced with Telugu Font Switcher in Settings */
+html[data-te-font="royal"] body,
+html[data-te-font="royal"] button,
+html[data-te-font="royal"] input,
+html[data-te-font="royal"] select,
+html[data-te-font="royal"] textarea {
+  font-family: "Plus Jakarta Sans", "Noto Sans Telugu", system-ui, -apple-system, sans-serif;
+}
+
+html[data-te-font="royal"] .font-display {
+  font-family: "Cinzel", "Ramabhadra", "Noto Sans Telugu", serif;
+}
+
+html[data-te-font="royal"] h1,
+html[data-te-font="royal"] h2,
+html[data-te-font="royal"] h3 {
+  font-family: "Cinzel", "Ramabhadra", "Noto Sans Telugu", serif;
+}
+
+html[data-te-font="noto"] body,
+html[data-te-font="noto"] button,
+html[data-te-font="noto"] input,
+html[data-te-font="noto"] select,
+html[data-te-font="noto"] textarea,
+html[data-te-font="noto"] h1,
+html[data-te-font="noto"] h2,
+html[data-te-font="noto"] h3 {
+  font-family: "Noto Sans Telugu", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+}
+
+html[data-te-font="anek"] body,
+html[data-te-font="anek"] button,
+html[data-te-font="anek"] input,
+html[data-te-font="anek"] select,
+html[data-te-font="anek"] textarea,
+html[data-te-font="anek"] h1,
+html[data-te-font="anek"] h2,
+html[data-te-font="anek"] h3 {
+  font-family: "Anek Telugu", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+}
+
+/* Subtle paper grain inspired by watercolor illustration */
+.watercolor-paper {
+  background-color: #FAF9F3;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 10% 10%, rgba(74, 153, 58, 0.06), transparent 60%),
+    radial-gradient(ellipse 65% 45% at 92% 18%, rgba(217, 119, 36, 0.06), transparent 58%),
+    radial-gradient(ellipse 70% 50% at 50% 95%, rgba(196, 154, 92, 0.07), transparent 65%);
+}
+
+/* Sweeping tricolor ribbon hairline divider mirroring the video artwork */
+.tricolor-rule {
+  height: 3px;
+  background: linear-gradient(
+    90deg,
+    #D97724 0%,
+    #E69447 28%,
+    #FAF9F3 48%,
+    #FAF9F3 52%,
+    #4A993A 72%,
+    #1B6B3A 100%
+  );
+}
+
+/* Subtle chalkboard slate texture matching the village Gram Sabha board */
+.chalk-panel {
+  background: linear-gradient(155deg, #274440 0%, #1F3633 55%, #1A2E2B 100%);
+}
+
+/* Smooth paddy meadow band matching the lush fields in the video */
+.paddy-band {
+  background: linear-gradient(135deg, #1B5E35 0%, #246E3C 52%, #1D5734 100%);
+  position: relative;
+}
+
+.paddy-band::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 55% 80% at 8% 12%, rgba(130, 198, 72, 0.16), transparent 60%),
+    radial-gradient(ellipse 50% 70% at 92% 88%, rgba(217, 119, 36, 0.12), transparent 62%);
+  pointer-events: none;
+}
+
+/* Hide scrollbars cleanly for horizontal nav */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Subtle entrance transition */
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fade-in {
+  animation: fadeSlideUp 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Focus visibility */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #D97724;
+  outline-offset: 2px;
+}
+
+/* Print Styles */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #FFFFFF !important;
+  }
+  .print-card {
+    box-shadow: none !important;
+    border: 1px solid #CBD5E1 !important;
+    break-inside: avoid;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fade-in {
+    animation: none !important;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}

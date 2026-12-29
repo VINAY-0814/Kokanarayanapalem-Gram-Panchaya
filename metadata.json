@@ -1,0 +1,6 @@
+{
+  "name": "Kokanarayanapalem Gram Panchayat",
+  "description": "Kokanarayanapalem Gram Panchayat transparency portal featuring a looping village illustration background, bilingual Telugu and English interface, funds and bill CSVs, ₹3,000 monthly welfare scheme, 8 wards, photo problem reporting, and Gram Sabha meetings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

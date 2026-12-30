@@ -1,0 +1,413 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public role and ward assignment profile for Gram Panchayat users (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["citizen", "ward_member", "sarpanch", "secretary", "admin"] },
+        "ward": { "type": "integer", "description": "0 for village-wide roles, 1-8 for ward residents/members" },
+        "preferredLang": { "type": "string", "enum": ["te", "en"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "ward", "preferredLang", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII (email, phone, household address) accessible only by owner, Sarpanch, or Admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "address": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "Ward": {
+      "title": "Ward",
+      "description": "Official village ward mapping used for automatic complaint routing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "nameEn": { "type": "string", "maxLength": 100 },
+        "nameTe": { "type": "string", "maxLength": 120 },
+        "memberNameEn": { "type": "string", "maxLength": 120 },
+        "memberNameTe": { "type": "string", "maxLength": 140 },
+        "memberUid": { "type": "string", "maxLength": 128 },
+        "households": { "type": "integer" },
+        "budget": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nameEn", "nameTe", "memberNameEn", "memberNameTe", "updatedAt"]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Voice, photo, video, or text village complaint with AI bilingual transcription and routing.",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterName": { "type": "string", "maxLength": 120 },
+        "isAnonymous": { "type": "boolean" },
+        "ward": { "type": "integer" },
+        "category": { "type": "string", "maxLength": 80 },
+        "priority": { "type": "string", "enum": ["Emergency", "High", "Medium", "Low"] },
+        "status": {
+          "type": "string",
+          "enum": ["Submitted", "Acknowledged", "Assigned", "Work Started", "Work In Progress", "Resolved", "Rejected"]
+        },
+        "originalLang": { "type": "string", "enum": ["te", "en"] },
+        "descriptionTe": { "type": "string", "maxLength": 2000 },
+        "descriptionEn": { "type": "string", "maxLength": 2000 },
+        "audioMediaId": { "type": "string", "maxLength": 128 },
+        "audioMimeType": { "type": "string", "maxLength": 60 },
+        "audioDurationSec": { "type": "number" },
+        "photoMediaIds": { "type": "array", "description": "Bounded list (max 4) of uploaded photo media IDs" },
+        "videoMediaId": { "type": "string", "maxLength": 128 },
+        "afterPhotoMediaId": { "type": "string", "maxLength": 128 },
+        "assignedWardMemberName": { "type": "string", "maxLength": 120 },
+        "assignedStaffName": { "type": "string", "maxLength": 120 },
+        "resolutionNoteTe": { "type": "string", "maxLength": 1000 },
+        "resolutionNoteEn": { "type": "string", "maxLength": 1000 },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "mapX": { "type": "number" },
+        "mapY": { "type": "number" },
+        "slaHours": { "type": "number" },
+        "escalated": { "type": "boolean" },
+        "escalatedCount": { "type": "integer" },
+        "dateLabel": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "complaintId",
+        "reporterUid",
+        "reporterName",
+        "isAnonymous",
+        "ward",
+        "category",
+        "priority",
+        "status",
+        "originalLang",
+        "descriptionTe",
+        "descriptionEn",
+        "escalated",
+        "escalatedCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ComplaintPrivate": {
+      "title": "ComplaintPrivate",
+      "description": "Isolated private phone and exact address/landmark for a complaint.",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "ward": { "type": "integer" },
+        "phone": { "type": "string", "maxLength": 20 },
+        "exactLandmark": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["complaintId", "reporterUid", "ward", "createdAt"]
+    },
+    "StatusHistoryEntry": {
+      "title": "StatusHistoryEntry",
+      "description": "Immutable status transition or escalation entry under a complaint.",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "maxLength": 40 },
+        "noteTe": { "type": "string", "maxLength": 600 },
+        "noteEn": { "type": "string", "maxLength": 600 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "audioMediaId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["status", "actorUid", "actorName", "actorRole", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Targeted bilingual notification delivered to citizens, ward members, sarpanch, or admin.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "recipientRole": { "type": "string", "enum": ["citizen", "ward_member", "sarpanch", "secretary", "admin"] },
+        "recipientWard": { "type": "integer" },
+        "complaintId": { "type": "string", "maxLength": 64 },
+        "titleTe": { "type": "string", "maxLength": 180 },
+        "titleEn": { "type": "string", "maxLength": 180 },
+        "bodyTe": { "type": "string", "maxLength": 600 },
+        "bodyEn": { "type": "string", "maxLength": 600 },
+        "priority": { "type": "string", "enum": ["Emergency", "High", "Medium", "Low"] },
+        "read": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "recipientUid",
+        "recipientRole",
+        "recipientWard",
+        "titleTe",
+        "titleEn",
+        "bodyTe",
+        "bodyEn",
+        "priority",
+        "read",
+        "createdByUid",
+        "createdAt"
+      ]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Bilingual community text and voice announcement published by Sarpanch or authorized staff.",
+      "type": "object",
+      "properties": {
+        "titleTe": { "type": "string", "maxLength": 200 },
+        "titleEn": { "type": "string", "maxLength": 200 },
+        "bodyTe": { "type": "string", "maxLength": 2000 },
+        "bodyEn": { "type": "string", "maxLength": 2000 },
+        "audioMediaId": { "type": "string", "maxLength": 128 },
+        "priority": { "type": "string", "enum": ["normal", "urgent"] },
+        "ward": { "type": "integer" },
+        "postedByUid": { "type": "string", "maxLength": 128 },
+        "postedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["titleTe", "titleEn", "bodyTe", "bodyEn", "priority", "ward", "postedByUid", "postedByName", "createdAt"]
+    },
+    "Poll": {
+      "title": "Poll",
+      "description": "Online Gram Sabha community poll with single-vote enforcement per authenticated user.",
+      "type": "object",
+      "properties": {
+        "questionTe": { "type": "string", "maxLength": 300 },
+        "questionEn": { "type": "string", "maxLength": 300 },
+        "options": { "type": "array", "description": "Bounded list (2-6 options) of poll choices" },
+        "active": { "type": "boolean" },
+        "ward": { "type": "integer" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["questionTe", "questionEn", "options", "active", "ward", "createdByUid", "createdAt"]
+    },
+    "PollVote": {
+      "title": "PollVote",
+      "description": "Single vote document keyed by voter UID to strictly prevent duplicate votes.",
+      "type": "object",
+      "properties": {
+        "voterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "optionIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["voterUid", "optionIndex", "createdAt"]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "Citizen rating, sentiment, and voice feedback after complaint resolution.",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string", "maxLength": 64 },
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "stars": { "type": "integer" },
+        "sentiment": { "type": "string", "enum": ["happy", "neutral", "unhappy"] },
+        "comment": { "type": "string", "maxLength": 1000 },
+        "voiceMediaId": { "type": "string", "maxLength": 128 },
+        "reopenRequested": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["complaintId", "reporterUid", "stars", "sentiment", "reopenRequested", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable system and escalation audit trail entry.",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["action", "targetId", "actorUid", "actorRole", "summary", "createdAt"]
+    },
+    "ReviewItem": {
+      "title": "ReviewItem",
+      "description": "Citizen feedback review displayed on the Gram Panchayat homepage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "maxLength": 60 },
+        "stars": { "type": "integer" },
+        "date": { "type": "string", "maxLength": 20 },
+        "text": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "name", "stars", "date", "text"]
+    },
+    "SchemeApplication": {
+      "title": "SchemeApplication",
+      "description": "Public masked summary of a citizen ₹3,000 monthly village welfare application (PII isolated).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "applicantUid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "ward": { "type": "integer" },
+        "category": { "type": "string", "maxLength": 40 },
+        "houseId": { "type": "string", "maxLength": 40 },
+        "rationId": { "type": "string", "maxLength": 40 },
+        "aadhaar4": { "type": "string", "maxLength": 8 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "docPhotoUrl": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Submitted", "Under Review", "Approved", "Rejected"] },
+        "reviewerNote": { "type": "string", "maxLength": 500 },
+        "date": { "type": "string", "maxLength": 20 }
+      },
+      "required": ["id", "applicantUid", "name", "ward", "category", "houseId", "rationId", "aadhaar4", "status", "date"]
+    },
+    "SchemeApplicationPrivate": {
+      "title": "SchemeApplicationPrivate",
+      "description": "Isolated raw phone, house ID, ration card, and Aadhaar last-4 for scheme applicants.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "applicantUid": { "type": "string", "maxLength": 128 },
+        "ward": { "type": "integer" },
+        "houseId": { "type": "string", "maxLength": 40 },
+        "rationId": { "type": "string", "maxLength": 40 },
+        "aadhaar4": { "type": "string", "pattern": "^\\d{4}$" },
+        "phone": { "type": "string", "maxLength": 20 },
+        "guardian": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "applicantUid", "ward", "houseId", "rationId", "aadhaar4"]
+    },
+    "BeneficiaryPrivate": {
+      "title": "BeneficiaryPrivate",
+      "description": "Isolated raw phone, house ID, ration card, and Aadhaar last-4 for enrolled welfare beneficiaries (officials only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "ward": { "type": "integer" },
+        "houseId": { "type": "string", "maxLength": 40 },
+        "rationId": { "type": "string", "maxLength": 40 },
+        "aadhaar4": { "type": "string", "maxLength": 8 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "guardian": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "ward", "houseId", "rationId", "aadhaar4"]
+    },
+    "NotificationLogMirror": {
+      "title": "NotificationLogMirror",
+      "description": "Firestore backup mirror of SMS and WhatsApp routing logs for Sarpanch, Ward Members, and Citizens.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "maxLength": 80 },
+        "complaintId": { "type": "string", "maxLength": 80 },
+        "recipientType": { "type": "string", "enum": ["sarpanch", "ward_member", "citizen"] },
+        "recipientWard": { "type": "integer" },
+        "status": { "type": "string", "enum": ["queued", "sent", "delivered", "failed"] },
+        "whatsappStatus": { "type": "string", "enum": ["queued", "sent", "delivered", "failed"] }
+      },
+      "required": ["logId", "complaintId", "recipientType", "status"]
+    },
+    "OfficialContactsDirectory": {
+      "title": "OfficialContactsDirectory",
+      "description": "Admin-managed official SMS/WhatsApp phone directory and ward-member UID linkage.",
+      "type": "object",
+      "properties": {
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string", "maxLength": 120 }
+      }
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Non-sensitive user profiles and role/ward assignments"
+    },
+    "/users_private/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII for registered users"
+    },
+    "/wards/{wardId}": {
+      "schema": { "$ref": "#/entities/Ward" },
+      "description": "Village ward directory and member routing table"
+    },
+    "/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/Complaint" },
+      "description": "Smart village complaints with voice, photo, video, and AI classification"
+    },
+    "/complaints_private/{complaintId}": {
+      "schema": { "$ref": "#/entities/ComplaintPrivate" },
+      "description": "Isolated reporter phone and exact street address"
+    },
+    "/complaints/{complaintId}/history/{entryId}": {
+      "schema": { "$ref": "#/entities/StatusHistoryEntry" },
+      "description": "Immutable status transition and escalation history"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Targeted bilingual in-app alerts"
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Community text and voice announcements"
+    },
+    "/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/Poll" },
+      "description": "Gram Sabha community polls"
+    },
+    "/polls/{pollId}/votes/{voterUid}": {
+      "schema": { "$ref": "#/entities/PollVote" },
+      "description": "Unique single vote per user per poll"
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/Feedback" },
+      "description": "Post-resolution citizen ratings and reopen requests"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable system audit log"
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ReviewItem" },
+      "description": "Citizen feedback reviews synced with homepage"
+    },
+    "/scheme_applications/{appId}": {
+      "schema": { "$ref": "#/entities/SchemeApplication" },
+      "description": "Public masked summary of citizen ₹3,000 welfare scheme applications"
+    },
+    "/scheme_applications_private/{appId}": {
+      "schema": { "$ref": "#/entities/SchemeApplicationPrivate" },
+      "description": "Isolated raw PII for scheme applicants (owner and officials only)"
+    },
+    "/beneficiaries_private/{benId}": {
+      "schema": { "$ref": "#/entities/BeneficiaryPrivate" },
+      "description": "Isolated raw PII for welfare beneficiaries (officials only)"
+    },
+    "/official_contacts/{docId}": {
+      "schema": { "$ref": "#/entities/OfficialContactsDirectory" },
+      "description": "Admin-managed SMS and WhatsApp official contact directory"
+    },
+    "/notification_logs_sarpanch/{logId}": {
+      "schema": { "$ref": "#/entities/NotificationLogMirror" },
+      "description": "Firestore mirror of Sarpanch complaint SMS and WhatsApp alerts"
+    },
+    "/notification_logs_ward/{logId}": {
+      "schema": { "$ref": "#/entities/NotificationLogMirror" },
+      "description": "Firestore mirror of Ward-Member complaint SMS and WhatsApp alerts"
+    },
+    "/notification_logs_citizen/{logId}": {
+      "schema": { "$ref": "#/entities/NotificationLogMirror" },
+      "description": "Firestore mirror of Citizen receipt and resolution alerts"
+    }
+  }
+}

@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowLeft, Search, LogOut, Menu, X } from 'lucide-react';
+import { ArrowLeft, Search, LogOut, Menu, X, Sparkles } from 'lucide-react';
 import type { Lang, SessionRole, TabId, TeFont, TextSize } from '../types/portal';
 import { PANCHAYAT_LOGO_SRC } from '../utils/portalHelpers';
+import type { ReactNode } from 'react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface NavbarProps {
   lang: Lang;
@@ -10,21 +12,27 @@ interface NavbarProps {
   role: SessionRole;
   teFont: TeFont;
   textSize: TextSize;
+  bigTileMode: boolean;
   t: (key: string) => string;
   onSwitchTab: (tab: TabId) => void;
   onToggleLang: () => void;
+  onToggleBigTileMode: () => void;
   onChangeTeFont: (font: TeFont) => void;
   onCycleTextSize: () => void;
   onLogout: () => void;
   onGlobalSearch: (query: string) => void;
+  notificationBell?: ReactNode;
+  smartUserLabel?: string;
 }
 
 const NAV_ITEMS: Array<{ id: TabId; labelKey: string; shortTe: string; shortEn: string }> = [
   { id: 'home', labelKey: 'navHome', shortTe: 'హోమ్', shortEn: 'Home' },
   { id: 'funds', labelKey: 'navFunds', shortTe: 'నిధులు', shortEn: 'Funds' },
   { id: 'scheme', labelKey: 'navScheme', shortTe: '₹3,000', shortEn: '₹3,000' },
+  { id: 'services', labelKey: 'navServices', shortTe: 'సేవలు', shortEn: 'Services' },
   { id: 'wards', labelKey: 'navWards', shortTe: 'వార్డులు', shortEn: 'Wards' },
   { id: 'problems', labelKey: 'navProblems', shortTe: 'సమస్యలు', shortEn: 'Problems' },
+  { id: 'dashboard', labelKey: 'navDashboard', shortTe: 'డ్యాష్‌బోర్డ్', shortEn: 'Dashboard' },
   { id: 'meetings', labelKey: 'navMeetings', shortTe: 'సభలు', shortEn: 'Meetings' },
   { id: 'downloads', labelKey: 'navDownloads', shortTe: 'CSV', shortEn: 'Downloads' },
   { id: 'settings', labelKey: 'navSettings', shortTe: 'సెట్టింగ్‌లు', shortEn: 'Settings' },
@@ -37,13 +45,17 @@ export function Navbar({
   role,
   teFont,
   textSize,
+  bigTileMode,
   t,
   onSwitchTab,
   onToggleLang,
+  onToggleBigTileMode,
   onChangeTeFont,
   onCycleTextSize,
   onLogout,
   onGlobalSearch,
+  notificationBell,
+  smartUserLabel,
 }: NavbarProps) {
   const isTe = lang === 'te';
   const [searchValue, setSearchValue] = useState('');
@@ -59,8 +71,20 @@ export function Navbar({
   const innerBannerMeta: Record<string, { title: string; sub: string }> = {
     funds: { title: t('fundsTitle'), sub: t('fundsSub') },
     scheme: { title: t('schemeTitle'), sub: t('schemeSub') },
+    services: {
+      title: isTe ? 'సర్టిఫికెట్లు & పన్ను రసీదులు' : 'Certificates & Tax Receipts',
+      sub: isTe
+        ? 'ఆన్‌లైన్ ధృవీకరణ పత్రాల ట్రాకింగ్, ఇంటి/నీటి పన్ను రసీదులు & ప్రింటబుల్ రసీదులు'
+        : 'Online certificate requests, tracking, house & water tax offline receipt logs, and printable bilingual receipts',
+    },
     wards: { title: t('wardsTitle'), sub: t('wardsSub') },
     problems: { title: t('problemsTitle'), sub: t('problemsSub') },
+    dashboard: {
+      title: isTe ? 'స్మార్ట్ గ్రామ డ్యాష్‌బోర్డులు' : 'Smart Panchayat Dashboards',
+      sub: isTe
+        ? 'గ్రామాభివృద్ధి, వార్డు సభ్యుడు, సర్పంచ్ & అడ్మిన్ పర్యవేక్షణ'
+        : 'Village development analytics, Ward Member, Sarpanch & Admin workspaces',
+    },
     meetings: { title: t('meetingsTitle'), sub: t('meetingsSub') },
     downloads: { title: t('downloadsTitle'), sub: t('downloadsSub') },
     settings: {
@@ -129,6 +153,23 @@ export function Navbar({
             </select>
             <button
               type="button"
+              onClick={() => {
+                onToggleBigTileMode();
+                if (!bigTileMode && tab !== 'home') onSwitchTab('home');
+              }}
+              title={isTe ? 'సరళ పెద్ద-బటన్ మోడ్' : 'Easy Big-Tile Mode'}
+              className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                bigTileMode
+                  ? 'bg-[#223B38] text-[#F4C44E] border-[#223B38]'
+                  : 'bg-white text-[#1B6B3A] border-[#D4DAC9] hover:border-[#1B6B3A]'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>{isTe ? 'సరళ మోడ్' : 'Easy'}</span>
+            </button>
+            <PWAInstallButton lang={lang} variant="compact" />
+            <button
+              type="button"
               onClick={onToggleLang}
               className="px-2.5 py-1 rounded-md border border-[#1B6B3A] text-[#1B6B3A] bg-white font-semibold hover:bg-[#1B6B3A] hover:text-white transition cursor-pointer whitespace-nowrap"
             >
@@ -191,13 +232,14 @@ export function Navbar({
             })}
           </nav>
 
-          {/* Zone 3: Single Primary Action + Mobile Drawer Toggle */}
+          {/* Zone 3: Notification Bell + Single Primary Action + Mobile Drawer Toggle */}
           <div className="flex items-center gap-2 shrink-0">
-            {sessionVerified ? (
+            {notificationBell}
+            {sessionVerified || smartUserLabel ? (
               <button
                 type="button"
                 onClick={onLogout}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border border-[#A62B22]/30 text-[#A62B22] bg-white hover:bg-[#FCEBE9] transition cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-[#A62B22]/30 text-[#A62B22] bg-white hover:bg-[#FCEBE9] transition cursor-pointer whitespace-nowrap"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>{isTe ? 'లాగ్ అవుట్' : 'Sign Out'}</span>

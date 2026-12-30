@@ -1,0 +1,738 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Default Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Helper Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        ('phone_number' in request.auth.token && request.auth.token.phone_number is string && request.auth.token.phone_number.size() >= 8)
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email == 'vinaypidugu2005@gmail.com';
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(userDocPath(request.auth.uid));
+    }
+
+    function userRole() {
+      return hasUserDoc() ? get(userDocPath(request.auth.uid)).data.role : 'citizen';
+    }
+
+    function userWard() {
+      return hasUserDoc() ? get(userDocPath(request.auth.uid)).data.ward : 0;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isVerified() && userRole() == 'admin');
+    }
+
+    function isSarpanch() {
+      return isVerified() && userRole() == 'sarpanch';
+    }
+
+    function isSecretary() {
+      return isVerified() && userRole() == 'secretary';
+    }
+
+    function isOfficial() {
+      return isAdmin() || isSarpanch() || isSecretary();
+    }
+
+    function isWardMemberFor(wardNum) {
+      return isVerified() && userRole() == 'ward_member' && userWard() == wardNum;
+    }
+
+    // =========================================================================
+    // Validation Blueprints (called on both create and update)
+    // =========================================================================
+    function isValidUserProfile(d) {
+      return d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 120
+        && d.role in ['citizen', 'ward_member', 'sarpanch', 'secretary', 'admin']
+        && d.ward is int && d.ward >= 0 && d.ward <= 8
+        && d.preferredLang in ['te', 'en']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(d) {
+      return d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128
+        && (!('email' in d) || (d.email is string && d.email.size() <= 160))
+        && (!('phone' in d) || (d.phone is string && d.phone.size() <= 20))
+        && (!('address' in d) || (d.address is string && d.address.size() <= 300))
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidWard(d) {
+      return d.id is int && d.id >= 1 && d.id <= 8
+        && d.nameEn is string && d.nameEn.size() <= 100
+        && d.nameTe is string && d.nameTe.size() <= 120
+        && d.memberNameEn is string && d.memberNameEn.size() <= 120
+        && d.memberNameTe is string && d.memberNameTe.size() <= 140
+        && (!('memberUid' in d) || (d.memberUid is string && d.memberUid.size() <= 128))
+        && (!('households' in d) || (d.households is int && d.households >= 0 && d.households <= 5000))
+        && (!('budget' in d) || (d.budget is number && d.budget >= 0))
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidComplaint(d) {
+      return d.complaintId is string && d.complaintId.size() >= 3 && d.complaintId.size() <= 64
+        && d.complaintId.matches('^[a-zA-Z0-9_\\-]+$')
+        && d.reporterUid is string && d.reporterUid.size() >= 1 && d.reporterUid.size() <= 128
+        && d.reporterName is string && d.reporterName.size() <= 120
+        && d.isAnonymous is bool
+        && d.ward is int && d.ward >= 1 && d.ward <= 8
+        && d.category is string && d.category.size() >= 1 && d.category.size() <= 80
+        && d.priority in ['Emergency', 'High', 'Medium', 'Low']
+        && d.status in ['Submitted', 'Acknowledged', 'Assigned', 'Work Started', 'Work In Progress', 'Resolved', 'Rejected']
+        && d.originalLang in ['te', 'en']
+        && d.descriptionTe is string && d.descriptionTe.size() <= 2000
+        && d.descriptionEn is string && d.descriptionEn.size() <= 2000
+        && (!('audioMediaId' in d) || (d.audioMediaId is string && d.audioMediaId.size() <= 128))
+        && (!('audioUrl' in d) || (d.audioUrl is string && d.audioUrl.size() <= 1000))
+        && (!('audioMimeType' in d) || (d.audioMimeType is string && d.audioMimeType.size() <= 60))
+        && (!('audioDurationSec' in d) || (d.audioDurationSec is number && d.audioDurationSec >= 0 && d.audioDurationSec <= 600))
+        && (!('photoMediaIds' in d) || (d.photoMediaIds is list && d.photoMediaIds.size() <= 4 && (d.photoMediaIds.size() == 0 || d.photoMediaIds[0] is string)))
+        && (!('photoUrls' in d) || (d.photoUrls is list && d.photoUrls.size() <= 4 && (d.photoUrls.size() == 0 || d.photoUrls[0] is string)))
+        && (!('videoMediaId' in d) || (d.videoMediaId is string && d.videoMediaId.size() <= 128))
+        && (!('videoUrl' in d) || (d.videoUrl is string && d.videoUrl.size() <= 1000))
+        && (!('afterPhotoMediaId' in d) || (d.afterPhotoMediaId is string && d.afterPhotoMediaId.size() <= 128))
+        && (!('afterPhotoUrl' in d) || (d.afterPhotoUrl is string && d.afterPhotoUrl.size() <= 1000))
+        && (!('assignedWardMemberName' in d) || (d.assignedWardMemberName is string && d.assignedWardMemberName.size() <= 120))
+        && (!('assignedStaffName' in d) || (d.assignedStaffName is string && d.assignedStaffName.size() <= 120))
+        && (!('resolutionNoteTe' in d) || (d.resolutionNoteTe is string && d.resolutionNoteTe.size() <= 1000))
+        && (!('resolutionNoteEn' in d) || (d.resolutionNoteEn is string && d.resolutionNoteEn.size() <= 1000))
+        && (!('rejectionReason' in d) || (d.rejectionReason is string && d.rejectionReason.size() <= 500))
+        && (!('mapX' in d) || (d.mapX is number && d.mapX >= 0 && d.mapX <= 100))
+        && (!('mapY' in d) || (d.mapY is number && d.mapY >= 0 && d.mapY <= 100))
+        && (!('slaHours' in d) || (d.slaHours is number && d.slaHours >= 1 && d.slaHours <= 720))
+        && (!('lastEscalatedMs' in d) || (d.lastEscalatedMs is number && d.lastEscalatedMs >= 0))
+        && d.escalated is bool
+        && d.escalatedCount is int && d.escalatedCount >= 0 && d.escalatedCount <= 50
+        && (!('dateLabel' in d) || (d.dateLabel is string && d.dateLabel.size() <= 20))
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidComplaintPrivate(d) {
+      return d.complaintId is string && d.complaintId.size() >= 3 && d.complaintId.size() <= 64
+        && d.reporterUid is string && d.reporterUid.size() <= 128
+        && d.ward is int && d.ward >= 1 && d.ward <= 8
+        && (!('phone' in d) || (d.phone is string && d.phone.size() <= 20))
+        && (!('exactLandmark' in d) || (d.exactLandmark is string && d.exactLandmark.size() <= 300))
+        && d.createdAt is timestamp;
+    }
+
+    function isValidHistoryEntry(d) {
+      return d.status is string && d.status.size() <= 40
+        && (!('noteTe' in d) || (d.noteTe is string && d.noteTe.size() <= 600))
+        && (!('noteEn' in d) || (d.noteEn is string && d.noteEn.size() <= 600))
+        && d.actorUid is string && d.actorUid.size() <= 128
+        && d.actorName is string && d.actorName.size() <= 120
+        && d.actorRole is string && d.actorRole.size() <= 40
+        && (!('audioMediaId' in d) || (d.audioMediaId is string && d.audioMediaId.size() <= 128))
+        && d.createdAt is timestamp;
+    }
+
+    function isValidNotification(d) {
+      return d.recipientUid is string && d.recipientUid.size() <= 128
+        && d.recipientRole in ['citizen', 'ward_member', 'sarpanch', 'secretary', 'admin']
+        && d.recipientWard is int && d.recipientWard >= 0 && d.recipientWard <= 8
+        && (!('complaintId' in d) || (d.complaintId is string && d.complaintId.size() <= 64))
+        && d.titleTe is string && d.titleTe.size() <= 180
+        && d.titleEn is string && d.titleEn.size() <= 180
+        && d.bodyTe is string && d.bodyTe.size() <= 600
+        && d.bodyEn is string && d.bodyEn.size() <= 600
+        && d.priority in ['Emergency', 'High', 'Medium', 'Low']
+        && d.read is bool
+        && d.createdByUid is string && d.createdByUid.size() <= 128
+        && d.createdAt is timestamp;
+    }
+
+    function isValidAnnouncement(d) {
+      return d.titleTe is string && d.titleTe.size() <= 200
+        && d.titleEn is string && d.titleEn.size() <= 200
+        && d.bodyTe is string && d.bodyTe.size() <= 2000
+        && d.bodyEn is string && d.bodyEn.size() <= 2000
+        && (!('audioMediaId' in d) || (d.audioMediaId is string && d.audioMediaId.size() <= 128))
+        && d.priority in ['normal', 'urgent']
+        && d.ward is int && d.ward >= 0 && d.ward <= 8
+        && d.postedByUid is string && d.postedByUid.size() <= 128
+        && d.postedByName is string && d.postedByName.size() <= 120
+        && d.createdAt is timestamp;
+    }
+
+    function isValidPoll(d) {
+      return d.questionTe is string && d.questionTe.size() <= 300
+        && d.questionEn is string && d.questionEn.size() <= 300
+        && d.options is list && d.options.size() >= 2 && d.options.size() <= 6
+        && d.options[0] is string
+        && (!('voteCounts' in d) || (d.voteCounts is list && d.voteCounts.size() == d.options.size() && d.voteCounts[0] is int))
+        && d.active is bool
+        && d.ward is int && d.ward >= 0 && d.ward <= 8
+        && d.createdByUid is string && d.createdByUid.size() <= 128
+        && d.createdAt is timestamp;
+    }
+
+    function isValidPollVote(d) {
+      return d.voterUid is string && d.voterUid.size() <= 128
+        && d.optionIndex is int && d.optionIndex >= 0 && d.optionIndex <= 5
+        && d.createdAt is timestamp;
+    }
+
+    function isValidFeedback(d) {
+      return d.complaintId is string && d.complaintId.size() <= 64
+        && d.reporterUid is string && d.reporterUid.size() <= 128
+        && d.stars is int && d.stars >= 1 && d.stars <= 5
+        && d.sentiment in ['happy', 'neutral', 'unhappy']
+        && (!('comment' in d) || (d.comment is string && d.comment.size() <= 1000))
+        && (!('voiceMediaId' in d) || (d.voiceMediaId is string && d.voiceMediaId.size() <= 128))
+        && d.reopenRequested is bool
+        && d.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(d) {
+      return d.action is string && d.action.size() <= 80
+        && d.targetId is string && d.targetId.size() <= 128
+        && d.actorUid is string && d.actorUid.size() <= 128
+        && d.actorRole is string && d.actorRole.size() <= 40
+        && d.summary is string && d.summary.size() <= 500
+        && d.createdAt is timestamp;
+    }
+
+    function isValidLedgerEntry(d) {
+      return d.id is string && d.id.size() >= 1 && d.id.size() <= 80
+        && d.date is string && d.date.size() <= 24
+        && d.type in ['income', 'expense']
+        && d.amount is number && d.amount >= 0 && d.amount <= 1000000000
+        && d.ward is int && d.ward >= 0 && d.ward <= 8
+        && d.desc is string && d.desc.size() <= 1000
+        && (!('descTe' in d) || (d.descTe is string && d.descTe.size() <= 1200))
+        && (!('receipt' in d) || d.receipt == null || (d.receipt is string && d.receipt.size() <= 1200))
+        && (!('problemPhoto' in d) || d.problemPhoto == null || (d.problemPhoto is string && d.problemPhoto.size() <= 1200))
+        && (!('workPhoto' in d) || d.workPhoto == null || (d.workPhoto is string && d.workPhoto.size() <= 1200));
+    }
+
+    function isValidBeneficiaryPublic(d) {
+      return d.id is string && d.id.size() >= 1 && d.id.size() <= 80
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 140
+        && d.ward is int && d.ward >= 1 && d.ward <= 8
+        && d.status is string && d.status.size() <= 40
+        && d.aadhaar4 is string && d.aadhaar4.matches('^X{4}$')
+        && !('rawAadhaar' in d) && !('aadhaar' in d)
+        && (!('phone' in d) || (d.phone is string && d.phone.size() <= 24 && (d.phone == '' || d.phone.matches('.*•.*'))))
+        && (!('rationId' in d) || (d.rationId is string && d.rationId.size() <= 40 && (d.rationId == '' || d.rationId.matches('.*•.*'))))
+        && (!('houseId' in d) || (d.houseId is string && d.houseId.size() <= 40 && (d.houseId == '' || d.houseId.matches('.*•.*'))));
+    }
+
+    function isValidDisbursement(d) {
+      return d.id is string && d.id.size() >= 1 && d.id.size() <= 80
+        && d.beneficiaryId is string && d.beneficiaryId.size() >= 1 && d.beneficiaryId.size() <= 80
+        && d.month is string && d.month.size() <= 24
+        && d.amount is number && d.amount >= 0 && d.amount <= 1000000
+        && d.date is string && d.date.size() <= 24;
+    }
+
+    function isValidWork(d) {
+      return d.id is string && d.id.size() >= 1 && d.id.size() <= 80
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 240
+        && d.ward is int && d.ward >= 0 && d.ward <= 8
+        && d.budget is number && d.budget >= 0
+        && d.spent is number && d.spent >= 0
+        && d.progress is number && d.progress >= 0 && d.progress <= 100
+        && d.status is string && d.status.size() <= 50
+        && (!('beforePhoto' in d) || d.beforePhoto == null || (d.beforePhoto is string && d.beforePhoto.size() <= 1200))
+        && (!('afterPhoto' in d) || d.afterPhoto == null || (d.afterPhoto is string && d.afterPhoto.size() <= 1200));
+    }
+
+    function isValidMeeting(d) {
+      return d.id is string && d.id.size() >= 1 && d.id.size() <= 80
+        && d.ward is int && d.ward >= 0 && d.ward <= 8
+        && d.title is string && d.title.size() <= 240
+        && (!('decisions' in d) || (d.decisions is string && d.decisions.size() <= 6000))
+        && (!('decisionsTe' in d) || (d.decisionsTe is string && d.decisionsTe.size() <= 6000))
+        && (!('inputs' in d) || (d.inputs is list && d.inputs.size() <= 100));
+    }
+
+    function isValidProblem(d) {
+      return d.id is string && d.id.size() >= 1 && d.id.size() <= 80
+        && d.ward is int && d.ward >= 1 && d.ward <= 8
+        && d.desc is string && d.desc.size() <= 2000
+        && d.status is string && d.status.size() <= 50
+        && (!('photo' in d) || d.photo == null || (d.photo is string && d.photo.size() <= 1200))
+        && (!('resPhoto' in d) || d.resPhoto == null || (d.resPhoto is string && d.resPhoto.size() <= 1200));
+    }
+
+    function isValidSmsLog(d, expectedType) {
+      return d.recipientType == expectedType
+        && d.complaintId is string && d.complaintId.size() >= 1 && d.complaintId.size() <= 80
+        && (!('status' in d) || (d.status is string && d.status.size() <= 40))
+        && (!('message' in d) || (d.message is string && d.message.size() <= 2000));
+    }
+
+    // =========================================================================
+    // Health Check Document (startup testConnection only)
+    // =========================================================================
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // =========================================================================
+    // Users (Public Role Profile) & Users Private (PII Isolated)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isOfficial());
+      allow list: if isOfficial();
+      allow create: if isValidId(userId) && isVerified()
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && request.auth.uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['uid', 'displayName', 'role', 'ward', 'preferredLang', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'displayName', 'role', 'ward', 'preferredLang', 'createdAt', 'updatedAt'])
+        && (incoming().role == 'citizen' || isAdmin());
+      allow update: if isValidId(userId) && isVerified() && isValidUserProfile(incoming()) && (
+        isAdmin() ||
+        (request.auth.uid == userId
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'ward', 'preferredLang', 'updatedAt']))
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /users_private/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin() || isSarpanch());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified()
+        && isValidUserPrivate(incoming())
+        && incoming().uid == request.auth.uid
+        && request.auth.uid == userId
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasOnly(['uid', 'email', 'phone', 'address', 'updatedAt']);
+      allow update: if isValidId(userId) && isVerified() && isValidUserPrivate(incoming())
+        && (request.auth.uid == userId || isAdmin())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'address', 'updatedAt']);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // =========================================================================
+    // Wards (Public Routing Table)
+    // =========================================================================
+    match /wards/{wardId} {
+      allow get: if isValidId(wardId);
+      allow list: if request.query.limit <= 20;
+      allow create, update: if isValidId(wardId) && (isAdmin() || isSarpanch())
+        && isValidWard(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(wardId) && isAdmin();
+    }
+
+    // =========================================================================
+    // Complaints (Public Transparency Map + Ward Routing; PII Isolated)
+    // =========================================================================
+    match /complaints/{complaintId} {
+      allow get: if isValidId(complaintId);
+      allow list: if request.query.limit <= 150;
+
+      allow create: if isValidId(complaintId) && isVerified()
+        && isValidComplaint(incoming())
+        && incoming().keys().hasOnly([
+          'complaintId', 'reporterUid', 'reporterName', 'isAnonymous', 'ward',
+          'category', 'priority', 'status', 'originalLang', 'descriptionTe',
+          'descriptionEn', 'audioMediaId', 'audioUrl', 'audioMimeType', 'audioDurationSec',
+          'photoMediaIds', 'photoUrls', 'videoMediaId', 'videoUrl',
+          'afterPhotoMediaId', 'afterPhotoUrl', 'assignedWardMemberName',
+          'assignedStaffName', 'resolutionNoteTe', 'resolutionNoteEn', 'rejectionReason',
+          'mapX', 'mapY', 'slaHours', 'lastEscalatedMs', 'escalated', 'escalatedCount',
+          'dateLabel', 'createdAt', 'updatedAt'
+        ])
+        && incoming().complaintId == complaintId
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'Submitted'
+        && incoming().escalated == false
+        && incoming().escalatedCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(complaintId) && isVerified() && isValidComplaint(incoming())
+        && incoming().complaintId == existing().complaintId
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          isSarpanch() ||
+          (isSecretary()
+            && !(existing().status in ['Resolved', 'Rejected'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'priority', 'slaHours', 'assignedStaffName',
+              'resolutionNoteTe', 'resolutionNoteEn',
+              'escalated', 'escalatedCount', 'lastEscalatedMs', 'updatedAt'
+            ])) ||
+          (isWardMemberFor(existing().ward)
+            && !(existing().status in ['Resolved', 'Rejected'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'assignedStaffName', 'resolutionNoteTe', 'resolutionNoteEn',
+              'rejectionReason', 'afterPhotoMediaId', 'afterPhotoUrl', 'updatedAt'
+            ])) ||
+          (request.auth.uid == existing().reporterUid
+            && existing().status == 'Resolved'
+            && incoming().status == 'Assigned'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(complaintId) && isAdmin();
+
+      // Master Gate Subcollection: Immutable Status History
+      match /history/{entryId} {
+        allow get: if isValidId(complaintId) && isValidId(entryId);
+        allow list: if request.query.limit <= 50;
+        allow create: if isValidId(complaintId) && isValidId(entryId) && isVerified()
+          && exists(/databases/$(database)/documents/complaints/$(complaintId))
+          && isValidHistoryEntry(incoming())
+          && incoming().actorUid == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    // Isolated PII for Complaints (Phone & Exact Address)
+    match /complaints_private/{complaintId} {
+      allow get: if isValidId(complaintId) && isSignedIn() && (
+        isOfficial() ||
+        existing().reporterUid == request.auth.uid ||
+        isWardMemberFor(existing().ward)
+      );
+      allow list: if isSignedIn() && (
+        isOfficial() ||
+        resource.data.reporterUid == request.auth.uid ||
+        isWardMemberFor(resource.data.ward)
+      );
+      allow create: if isValidId(complaintId) && isVerified()
+        && isValidComplaintPrivate(incoming())
+        && incoming().complaintId == complaintId
+        && incoming().reporterUid == request.auth.uid
+        && (exists(/databases/$(database)/documents/complaints/$(complaintId))
+          || existsAfter(/databases/$(database)/documents/complaints/$(complaintId)))
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(complaintId) && isAdmin();
+    }
+
+    // =========================================================================
+    // Notifications (Targeted Role/User In-App Alerts)
+    // =========================================================================
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn() && (
+        existing().recipientUid == request.auth.uid ||
+        isOfficial() ||
+        isWardMemberFor(existing().recipientWard)
+      );
+      allow list: if isSignedIn() && (
+        resource.data.recipientUid == request.auth.uid ||
+        isOfficial() ||
+        (userRole() == 'ward_member' && resource.data.recipientWard == userWard() && resource.data.recipientRole == 'ward_member')
+      );
+      allow create: if isValidId(notificationId) && isVerified()
+        && isValidNotification(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isOfficial() || (
+          'complaintId' in incoming()
+          && incoming().complaintId.size() > 0
+          && (exists(/databases/$(database)/documents/complaints/$(incoming().complaintId))
+            || existsAfter(/databases/$(database)/documents/complaints/$(incoming().complaintId)))
+        ));
+      allow update: if isValidId(notificationId) && isVerified()
+        && isValidNotification(incoming())
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          ((existing().recipientUid == request.auth.uid ||
+            isWardMemberFor(existing().recipientWard) ||
+            (isSarpanch() && existing().recipientRole == 'sarpanch'))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['read']))
+        );
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // =========================================================================
+    // Community Voice & Text Announcements
+    // =========================================================================
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId);
+      allow list: if request.query.limit <= 50;
+      allow create: if isValidId(announcementId) && isOfficial()
+        && isValidAnnouncement(incoming())
+        && incoming().postedByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(announcementId) && (isAdmin() || isSarpanch())
+        && isValidAnnouncement(incoming())
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(announcementId) && (isAdmin() || isSarpanch());
+    }
+
+    // =========================================================================
+    // Gram Sabha Community Polls (Single Vote Enforced!)
+    // =========================================================================
+    match /polls/{pollId} {
+      allow get: if isValidId(pollId);
+      allow list: if request.query.limit <= 50;
+      allow create: if isValidId(pollId) && (isAdmin() || isSarpanch() || isSecretary())
+        && isValidPoll(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(pollId) && isVerified() && isValidPoll(incoming()) && (
+        ((isAdmin() || isSarpanch())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'questionTe', 'questionEn'])) ||
+        // Atomic tally update verified with vote doc existence after batch
+        (existing().active == true
+          && !exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid))
+          && existsAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['voteCounts']))
+      );
+      allow delete: if isValidId(pollId) && isAdmin();
+
+      match /votes/{voterUid} {
+        allow get: if isValidId(pollId) && isValidId(voterUid) && isSignedIn() && (request.auth.uid == voterUid || isOfficial());
+        allow list: if isSignedIn() && (isOfficial() || resource.data.voterUid == request.auth.uid);
+        allow create: if isValidId(pollId) && isValidId(voterUid) && isVerified()
+          && exists(/databases/$(database)/documents/polls/$(pollId))
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.active == true
+          && voterUid == request.auth.uid
+          && isValidPollVote(incoming())
+          && incoming().voterUid == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // Citizen Feedback & Post-Resolution Ratings
+    // =========================================================================
+    match /feedback/{feedbackId} {
+      allow get: if isValidId(feedbackId);
+      allow list: if request.query.limit <= 100;
+      allow create: if isValidId(feedbackId) && isVerified()
+        && isValidFeedback(incoming())
+        && incoming().reporterUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // Immutable Audit Logs
+    // =========================================================================
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isOfficial();
+      allow list: if isOfficial();
+      allow create: if isValidId(logId) && isVerified()
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // Unified Live Village Portal Collections (Migrated from portalSeed.json)
+    // =========================================================================
+    match /portal_meta/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if request.query.limit <= 10;
+      allow create, update: if isValidId(docId) && (isAdmin() || isSarpanch())
+        && (!('notice' in incoming()) || (incoming().notice is string && incoming().notice.size() <= 1000))
+        && (!('noticeTe' in incoming()) || (incoming().noticeTe is string && incoming().noticeTe.size() <= 1200));
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    match /ledger/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if request.query.limit <= 200;
+      allow create, update: if isValidId(entryId) && (isAdmin() || isSarpanch() || isSecretary())
+        && isValidLedgerEntry(incoming());
+      allow delete: if isValidId(entryId) && isAdmin();
+    }
+
+    match /beneficiaries/{benId} {
+      allow get: if isValidId(benId);
+      allow list: if request.query.limit <= 200;
+      allow create, update: if isValidId(benId) && (isAdmin() || isSarpanch() || isSecretary())
+        && isValidBeneficiaryPublic(incoming());
+      allow delete: if isValidId(benId) && isAdmin();
+    }
+
+    match /disbursements/{payId} {
+      allow get: if isValidId(payId);
+      allow list: if request.query.limit <= 300;
+      allow create, update: if isValidId(payId) && (isAdmin() || isSarpanch() || isSecretary())
+        && isValidDisbursement(incoming());
+      allow delete: if isValidId(payId) && isAdmin();
+    }
+
+    match /works/{workId} {
+      allow get: if isValidId(workId);
+      allow list: if request.query.limit <= 100;
+      allow create: if isValidId(workId) && isOfficial() && isValidWork(incoming());
+      allow update: if isValidId(workId) && isValidWork(incoming()) && (
+        isOfficial() ||
+        (isWardMemberFor(existing().ward)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['progress', 'spent', 'status', 'beforePhoto', 'afterPhoto']))
+      );
+      allow delete: if isValidId(workId) && isAdmin();
+    }
+
+    match /meetings/{meetingId} {
+      allow get: if isValidId(meetingId);
+      allow list: if request.query.limit <= 100;
+      allow create: if isValidId(meetingId) && isOfficial() && isValidMeeting(incoming());
+      allow update: if isValidId(meetingId) && isValidMeeting(incoming()) && (
+        isOfficial() ||
+        (isVerified() && userRole() == 'ward_member'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['inputs']))
+      );
+      allow delete: if isValidId(meetingId) && isAdmin();
+    }
+
+    match /problems/{problemId} {
+      allow get: if isValidId(problemId);
+      allow list: if request.query.limit <= 150;
+      allow create: if isValidId(problemId) && isVerified() && isValidProblem(incoming());
+      allow update: if isValidId(problemId) && isValidProblem(incoming()) && (
+        isOfficial() ||
+        (isWardMemberFor(existing().ward)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'noteTe', 'resPhoto']))
+      );
+      allow delete: if isValidId(problemId) && isAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if request.query.limit <= 100;
+      allow create: if isValidId(reviewId) && isVerified()
+        && incoming().keys().hasAll(['id', 'name', 'stars', 'text', 'date'])
+        && incoming().keys().hasOnly(['id', 'name', 'role', 'stars', 'date', 'text'])
+        && incoming().stars is int && incoming().stars >= 1 && incoming().stars <= 5
+        && incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 1000
+        && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 120
+        && incoming().date is string && incoming().date.size() <= 24;
+      allow update, delete: if isValidId(reviewId) && isAdmin();
+    }
+
+    match /beneficiaries_private/{benId} {
+      allow get: if isValidId(benId) && isOfficial();
+      allow list: if isOfficial() && request.query.limit <= 200;
+      allow create, update: if isValidId(benId) && isOfficial()
+        && incoming().houseId is string && incoming().houseId.size() <= 40
+        && incoming().rationId is string && incoming().rationId.size() <= 40
+        && incoming().aadhaar4 is string && incoming().aadhaar4.matches('^\\d{4}$')
+        && (!('phone' in incoming()) || (incoming().phone is string && incoming().phone.size() <= 20));
+      allow delete: if isValidId(benId) && isAdmin();
+    }
+
+    match /scheme_applications/{appId} {
+      allow get: if isValidId(appId);
+      allow list: if request.query.limit <= 150;
+      allow create: if isValidId(appId) && isVerified()
+        && incoming().applicantUid == request.auth.uid
+        && incoming().status == 'Submitted'
+        && incoming().ward is int && incoming().ward >= 1 && incoming().ward <= 8
+        && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 120
+        && incoming().houseId is string && incoming().houseId.size() >= 1 && incoming().houseId.size() <= 40
+        && incoming().rationId is string && incoming().rationId.size() >= 1 && incoming().rationId.size() <= 40
+        && incoming().aadhaar4 is string && incoming().aadhaar4 == 'XXXX'
+        && (!('phone' in incoming()) || (incoming().phone is string && incoming().phone.size() <= 24 && (incoming().phone == '' || incoming().phone.matches('.*•.*'))))
+        && (!('docPhotoUrl' in incoming()) || incoming().docPhotoUrl == null || (incoming().docPhotoUrl is string && incoming().docPhotoUrl.size() <= 1000));
+      allow update: if isValidId(appId) && isOfficial()
+        && incoming().applicantUid == existing().applicantUid
+        && incoming().status in ['Submitted', 'Under Review', 'Approved', 'Rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewerNote', 'reviewedBy', 'updatedAt']);
+      allow delete: if isValidId(appId) && isAdmin();
+    }
+
+    match /scheme_applications_private/{appId} {
+      allow get: if isValidId(appId) && isSignedIn() && (
+        isOfficial() ||
+        existing().applicantUid == request.auth.uid
+      );
+      allow list: if isOfficial() && request.query.limit <= 150;
+      allow create: if isValidId(appId) && isVerified()
+        && incoming().applicantUid == request.auth.uid
+        && incoming().ward is int && incoming().ward >= 1 && incoming().ward <= 8
+        && incoming().houseId is string && incoming().houseId.size() >= 1 && incoming().houseId.size() <= 40
+        && incoming().rationId is string && incoming().rationId.size() >= 1 && incoming().rationId.size() <= 40
+        && incoming().aadhaar4 is string && incoming().aadhaar4.matches('^\\d{4}$')
+        && (!('phone' in incoming()) || (incoming().phone is string && incoming().phone.size() <= 20));
+      allow update, delete: if isValidId(appId) && (isAdmin() || isSarpanch());
+    }
+
+    // =========================================================================
+    // Official SMS/WhatsApp Contact Directory & Mirrored Notification Logs
+    // =========================================================================
+    match /official_contacts/{docId} {
+      allow get: if isValidId(docId) && isOfficial();
+      allow list: if isOfficial();
+      allow create, update: if isValidId(docId) && (isAdmin() || isSarpanch());
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    match /notification_logs_sarpanch/{logId} {
+      allow get: if isValidId(logId) && isOfficial();
+      allow list: if isOfficial() && request.query.limit <= 300;
+      allow create: if isValidId(logId) && isVerified() && isValidSmsLog(incoming(), 'sarpanch');
+      allow update: if isValidId(logId) && isOfficial() && isValidSmsLog(incoming(), 'sarpanch');
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    match /notification_logs_ward/{logId} {
+      allow get: if isValidId(logId) && (isOfficial() || isWardMemberFor(existing().recipientWard));
+      allow list: if isOfficial() && request.query.limit <= 300;
+      allow create: if isValidId(logId) && isVerified() && isValidSmsLog(incoming(), 'ward_member');
+      allow update: if isValidId(logId) && isOfficial() && isValidSmsLog(incoming(), 'ward_member');
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    match /notification_logs_citizen/{logId} {
+      allow get: if isValidId(logId) && isOfficial();
+      allow list: if isOfficial() && request.query.limit <= 300;
+      allow create: if isValidId(logId) && isVerified() && isValidSmsLog(incoming(), 'citizen');
+      allow update: if isValidId(logId) && isOfficial() && isValidSmsLog(incoming(), 'citizen');
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+  }
+}

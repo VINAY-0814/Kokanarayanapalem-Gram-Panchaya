@@ -5,16 +5,19 @@ export type TabId =
   | 'home'
   | 'funds'
   | 'scheme'
+  | 'services'
   | 'wards'
   | 'problems'
   | 'meetings'
   | 'downloads'
   | 'settings'
+  | 'dashboard'
   | 'login-public'
   | 'login-ward'
   | 'login-sarpanch';
 
 export type RoleType = 'public' | 'ward' | 'sarpanch';
+export type SmartUserRole = 'citizen' | 'ward_member' | 'sarpanch' | 'secretary' | 'admin';
 
 export interface SessionRole {
   type: RoleType;
@@ -111,6 +114,8 @@ export interface WorkItem {
   status: string;
   contractor: string;
   end: string;
+  beforePhoto?: string | null;
+  afterPhoto?: string | null;
 }
 
 export interface ProblemReport {
@@ -199,6 +204,30 @@ export interface ReviewItem {
   text: string;
 }
 
+export type SchemeApplicationStatus = 'Submitted' | 'Under Review' | 'Approved' | 'Rejected';
+
+export interface SchemeApplication {
+  id: string;
+  applicantUid: string;
+  name: string;
+  nameTe?: string;
+  ward: number;
+  category: string;
+  houseId: string;
+  rationId: string;
+  aadhaar4: string;
+  age: number;
+  guardian: string;
+  phone: string;
+  note?: string;
+  docPhotoUrl?: string | null;
+  status: SchemeApplicationStatus;
+  reviewerNote?: string;
+  reviewedBy?: string;
+  date: string;
+  updatedAt?: string;
+}
+
 export interface PortalData {
   meta: VillageMeta;
   wards: Ward[];
@@ -232,6 +261,47 @@ export interface DuplicateAuditResult {
   rationDupes: Array<[string, Beneficiary[]]>;
   aadhaarDupes: Array<[string, Beneficiary[]]>;
   payDupes: Array<[string, Disbursement[]]>;
+}
+
+export type CertificateType = 'Birth' | 'Death' | 'Residence' | 'Income' | 'Trade/NOC';
+export type CertificateStatus = 'Submitted' | 'Under Review' | 'Ready for Pickup' | 'Issued' | 'Rejected';
+
+export interface CertificateRequest {
+  id: string;
+  type: CertificateType;
+  applicantName: string;
+  applicantNameTe?: string;
+  ward: number;
+  houseId: string;
+  phoneMasked: string;
+  purpose: string;
+  feeAmount: number;
+  feeReceiptRef?: string;
+  status: CertificateStatus;
+  officialNote?: string;
+  reviewedBy?: string;
+  submittedAt: string;
+  updatedAt: string;
+}
+
+export type TaxType = 'House Tax' | 'Water Tax';
+export type TaxStatus = 'Pending' | 'Paid';
+export type PaymentMode = 'Cash' | 'UPI Ref' | 'Cheque/DD';
+
+export interface TaxReceiptRecord {
+  id: string;
+  houseId: string;
+  ownerName: string;
+  ownerNameTe?: string;
+  ward: number;
+  taxType: TaxType;
+  assessmentYear: string;
+  amount: number;
+  status: TaxStatus;
+  paymentMode?: PaymentMode;
+  receiptRef?: string;
+  paidDate?: string;
+  recordedBy?: string;
 }
 
 export interface ToastItem {

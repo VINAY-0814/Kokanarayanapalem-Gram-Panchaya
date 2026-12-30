@@ -307,7 +307,15 @@ export function downloadLedgerCSV(data: PortalData): void {
   );
 }
 
-export function downloadEligibilityCSV(beneficiaries: Beneficiary[]): void {
+export function downloadEligibilityCSV(beneficiaries: Beneficiary[], masked = false): void {
+  const maskPhone = (p: string) => {
+    const d = (p || '').replace(/\D/g, '');
+    return d.length < 4 ? '••••' : `••••••${d.slice(-4)}`;
+  };
+  const maskRation = (r: string) => {
+    const c = (r || '').trim();
+    return c.length <= 4 ? '••••' : `${c.slice(0, 3)}••••${c.slice(-2)}`;
+  };
   downloadCSV(
     'kokanarayanapalem_3000_eligibility.csv',
     ['ID', 'Name', 'Name (Telugu)', 'Ward', 'Category', 'House ID', 'Ration Card', 'Aadhaar Last 4', 'Age', 'Guardian', 'Phone', 'Status', 'Verified By'],
@@ -318,11 +326,11 @@ export function downloadEligibilityCSV(beneficiaries: Beneficiary[]): void {
       b.ward,
       b.category,
       b.houseId,
-      b.rationId,
-      b.aadhaar4,
+      masked ? maskRation(b.rationId) : b.rationId,
+      masked ? 'XXXX' : b.aadhaar4,
       b.age,
       b.guardian,
-      b.phone,
+      masked ? maskPhone(b.phone) : b.phone,
       b.status,
       b.verifiedBy,
     ])
@@ -400,7 +408,11 @@ export function downloadWorksCSV(works: WorkItem[]): void {
   );
 }
 
-export function downloadProblemsCSV(problems: ProblemReport[]): void {
+export function downloadProblemsCSV(problems: ProblemReport[], masked = false): void {
+  const maskPhone = (p: string) => {
+    const d = (p || '').replace(/\D/g, '');
+    return d.length < 4 ? '••••' : `••••••${d.slice(-4)}`;
+  };
   downloadCSV(
     'kokanarayanapalem_problems.csv',
     ['ID', 'Date', 'Ward', 'Category', 'Landmark', 'Description', 'Reporter', 'Phone', 'Status', 'Note'],
@@ -412,7 +424,7 @@ export function downloadProblemsCSV(problems: ProblemReport[]): void {
       p.landmark,
       p.desc,
       p.reporter,
-      p.phone,
+      masked ? maskPhone(p.phone) : p.phone,
       p.status,
       p.note,
     ])
@@ -462,7 +474,20 @@ export function downloadSingleMeetingCSV(m: MeetingRecord): void {
 }
 
 export function downloadFullJSON(data: PortalData): void {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  // Never export legacy PIN fields inside JSON backups
+  const sanitized = {
+    ...data,
+    meta: {
+      ...data.meta,
+      sarpanch: {
+        name: data.meta.sarpanch.name,
+        nameTe: data.meta.sarpanch.nameTe,
+        phone: data.meta.sarpanch.phone,
+      },
+    },
+    wards: data.wards.map(({ pin: _pin, ...rest }) => rest),
+  };
+  const blob = new Blob([JSON.stringify(sanitized, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Download, Plus, Phone, Users, Hammer } from 'lucide-react';
+import { Camera, Download, Plus, Phone, Users, Hammer, QrCode, CheckCircle2 } from 'lucide-react';
 import type {
   FinancialsSummary,
   Lang,
@@ -9,12 +9,15 @@ import type {
 } from '../types/portal';
 import {
   canEditWard,
+  compressImage,
   downloadWardsCSV,
   downloadWorksCSV,
   fmtINR,
   getWardColor,
 } from '../utils/portalHelpers';
+import { uploadMediaFile } from '../lib/smartApi';
 import { Modal } from './Modal';
+import { WardQRPostersModal } from './WardQRPostersModal';
 
 interface WardsPageProps {
   lang: Lang;
@@ -22,8 +25,17 @@ interface WardsPageProps {
   financials: FinancialsSummary;
   role: SessionRole;
   sessionVerified: boolean;
+  isDemoSandbox?: boolean;
   onAddWork: (w: WorkItem) => void;
-  onUpdateWork: (id: string, progress: number, spent: number, status: string) => void;
+  onUpdateWork: (
+    id: string,
+    progress: number,
+    spent: number,
+    status: string,
+    beforePhoto?: string | null,
+    afterPhoto?: string | null
+  ) => void;
+  onZoomPhoto?: (src: string, caption: string) => void;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
 
@@ -33,14 +45,17 @@ export function WardsPage({
   financials,
   role,
   sessionVerified,
+  isDemoSandbox = false,
   onAddWork,
   onUpdateWork,
+  onZoomPhoto,
   onToast,
 }: WardsPageProps) {
   const isTe = lang === 'te';
   const [selectedWardId, setSelectedWardId] = useState<number>(1);
   const [showAddWork, setShowAddWork] = useState(false);
   const [editingWork, setEditingWork] = useState<WorkItem | null>(null);
+  const [showQr, setShowQr] = useState(false);
 
   // Add Work Form
   const [wTitle, setWTitle] = useState('');
@@ -54,6 +69,10 @@ export function WardsPage({
   const [uProg, setUProg] = useState(0);
   const [uSpent, setUSpent] = useState(0);
   const [uStatus, setUStatus] = useState('In Progress');
+  const [uBeforePhoto, setUBeforePhoto] = useState<string | null>(null);
+  const [uAfterPhoto, setUAfterPhoto] = useState<string | null>(null);
+  const [uError, setUError] = useState('');
+  const [uploadingWorkPhoto, setUploadingWorkPhoto] = useState(false);
 
   const sw = data.wards.find((w) => w.id === selectedWardId) || data.wards[0];
   const swSpent = financials.byWard[sw.id] || 0;
@@ -96,14 +115,62 @@ export function WardsPage({
     setUProg(wk.progress);
     setUSpent(wk.spent);
     setUStatus(wk.status);
+    setUBeforePhoto(wk.beforePhoto || null);
+    setUAfterPhoto(wk.afterPhoto || null);
+    setUError('');
+  };
+
+  const handlePickWorkPhoto = async (file: File | undefined, slot: 'before' | 'after') => {
+    if (!file) return;
+    setUploadingWorkPhoto(true);
+    setUError('');
+    try {
+      if (isDemoSandbox) {
+        const preview = await compressImage(file, 800, 0.72);
+        if (slot === 'before') setUBeforePhoto(preview);
+        else setUAfterPhoto(preview);
+        onToast(
+          isTe ? 'డెమో సాండ్‌బాక్స్‌లో ఫోటో జోడించబడింది (లోకల్ మాత్రమే).' : 'Photo attached locally in Demo Sandbox.',
+          'success'
+        );
+        return;
+      }
+      const up = await uploadMediaFile(file, file.name || `work_${slot}.jpg`, 'image');
+      if (slot === 'before') setUBeforePhoto(up.url);
+      else setUAfterPhoto(up.url);
+      onToast(isTe ? 'పని ఫోటో అప్‌లోడ్ అయింది!' : 'Work proof photo uploaded!', 'success');
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : isTe ? 'ఫోటో అప్‌లోడ్ విఫలమైంది.' : 'Photo upload failed.',
+        'error'
+      );
+    } finally {
+      setUploadingWorkPhoto(false);
+    }
   };
 
   const handleUpdateWork = (e: FormEvent) => {
     e.preventDefault();
     if (!editingWork) return;
-    onUpdateWork(editingWork.id, Number(uProg), Number(uSpent), uStatus);
+    if (uStatus === 'Completed' && !uAfterPhoto) {
+      const msg = isTe
+        ? 'పనిని "పూర్తయింది (Completed)" గా మార్చడానికి ముందు పూర్తయిన (After) ఫోటో తప్పనిసరి.'
+        : 'Please upload an After-work proof photo before marking this work Completed.';
+      setUError(msg);
+      onToast(msg, 'error');
+      return;
+    }
+    setUError('');
+    onUpdateWork(
+      editingWork.id,
+      Number(uProg),
+      Number(uSpent),
+      uStatus,
+      uBeforePhoto,
+      uAfterPhoto
+    );
     setEditingWork(null);
-    onToast(isTe ? 'పని పురోగతి అప్‌డేట్ చేయబడింది!' : 'Work progress updated!', 'success');
+    onToast(isTe ? 'పని పురోగతి & ఫోటోలు అప్‌డేట్ చేయబడ్డాయి!' : 'Work progress & photos updated!', 'success');
   };
 
   return (
@@ -126,6 +193,14 @@ export function WardsPage({
           >
             <Download className="w-3.5 h-3.5" />
             <span>{isTe ? 'పనుల CSV' : 'Works CSV'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowQr(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#EFF5EA] border border-[#CFE0C7] text-[#1B6B3A] hover:bg-[#1B6B3A] hover:text-white text-xs font-bold cursor-pointer transition-colors"
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            <span>{isTe ? 'వార్డు QR పోస్టర్లు' : 'Ward QR Posters'}</span>
           </button>
         </div>
 
@@ -257,6 +332,46 @@ export function WardsPage({
                     style={{ width: `${wk.progress}%`, backgroundColor: swColor }}
                   />
                 </div>
+                {(wk.beforePhoto || wk.afterPhoto) && (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    {wk.beforePhoto ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onZoomPhoto?.(wk.beforePhoto!, `${wk.id} — ${isTe ? 'ముందు ఫోటో (Before)' : 'Before Photo'}`)
+                        }
+                        className="relative rounded-lg overflow-hidden border border-[#DFE3D5] h-24 bg-white cursor-pointer group"
+                      >
+                        <img src={wk.beforePhoto} alt="Before work" className="w-full h-full object-cover group-hover:scale-105 transition" />
+                        <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/70 text-white text-[9px] font-bold">
+                          {isTe ? 'ముందు (Before)' : 'BEFORE'}
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="h-24 rounded-lg border border-dashed border-[#DFE3D5] flex items-center justify-center text-[10px] text-[#667B70]">
+                        {isTe ? 'ముందు ఫోటో లేదు' : 'No Before'}
+                      </div>
+                    )}
+                    {wk.afterPhoto ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onZoomPhoto?.(wk.afterPhoto!, `${wk.id} — ${isTe ? 'తర్వాత ఫోటో (After)' : 'After Photo'}`)
+                        }
+                        className="relative rounded-lg overflow-hidden border border-[#CFE0C7] h-24 bg-white cursor-pointer group"
+                      >
+                        <img src={wk.afterPhoto} alt="After work" className="w-full h-full object-cover group-hover:scale-105 transition" />
+                        <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-[#1B6B3A]/90 text-white text-[9px] font-bold">
+                          {isTe ? 'తర్వాత (After)' : 'AFTER'}
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="h-24 rounded-lg border border-dashed border-[#DFE3D5] flex items-center justify-center text-[10px] text-[#667B70]">
+                        {isTe ? 'తర్వాత ఫోటో లేదు' : 'No After'}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="flex items-center justify-between text-[11px] text-[#455B50]">
                   <span className="tabular-nums">
                     {fmtINR(wk.spent)} / {fmtINR(wk.budget)}
@@ -267,7 +382,7 @@ export function WardsPage({
                       onClick={() => openEditWork(wk)}
                       className="font-semibold text-[#1B6B3A] hover:underline cursor-pointer"
                     >
-                      {isTe ? 'అప్‌డేట్' : 'Update'}
+                      {isTe ? 'అప్‌డేట్ & ఫోటోలు' : 'Update / Photos'}
                     </button>
                   )}
                 </div>
@@ -336,8 +451,18 @@ export function WardsPage({
                     <div className="font-semibold text-[#162E21]">
                       {isTe ? wk.titleTe || wk.title : wk.title}
                     </div>
-                    <div className="text-[11px] text-[#667B70]">
-                      {wk.id} · {wk.contractor} · {wk.end}
+                    <div className="text-[11px] text-[#667B70] flex flex-wrap items-center gap-1.5">
+                      <span>{wk.id} · {wk.contractor} · {wk.end}</span>
+                      {(wk.beforePhoto || wk.afterPhoto) && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#1B6B3A]">
+                          <CheckCircle2 className="w-3 h-3" />
+                          {wk.beforePhoto && wk.afterPhoto
+                            ? isTe ? 'ముందు & తర్వాత ఫోటో' : 'Before & After'
+                            : wk.afterPhoto
+                              ? isTe ? 'తర్వాత ఫోటో' : 'After Photo'
+                              : isTe ? 'ముందు ఫోటో' : 'Before Photo'}
+                        </span>
+                      )}
                     </div>
                   </td>
                   <td className="py-3 px-4 whitespace-nowrap font-semibold" style={{ color: getWardColor(wk.ward) }}>
@@ -406,7 +531,10 @@ export function WardsPage({
       {/* Update Work Modal */}
       <Modal
         open={!!editingWork}
-        onClose={() => setEditingWork(null)}
+        onClose={() => {
+          setEditingWork(null);
+          setUError('');
+        }}
         title={editingWork ? `${editingWork.id} · ${isTe ? editingWork.titleTe || editingWork.title : editingWork.title}` : ''}
       >
         <form onSubmit={handleUpdateWork} className="space-y-4 text-xs sm:text-sm">
@@ -430,19 +558,82 @@ export function WardsPage({
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#455B50] mb-1">{isTe ? 'స్థితి' : 'Status'}</label>
-              <select value={uStatus} onChange={(e) => setUStatus(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]">
+              <select
+                value={uStatus}
+                onChange={(e) => {
+                  setUStatus(e.target.value);
+                  setUError('');
+                }}
+                className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]"
+              >
                 <option value="In Progress">In Progress</option>
-                <option value="Completed">Completed</option>
+                <option value="Completed">Completed ({isTe ? 'After ఫోటో తప్పనిసరి' : 'After Photo Req.'})</option>
                 <option value="Planned">Planned</option>
               </select>
             </div>
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block p-3 rounded-xl border border-dashed border-[#BFC9B4] bg-[#FAF9F3] hover:bg-[#EFF5EA] text-xs cursor-pointer space-y-1.5">
+              <span className="font-bold text-[#162E21] flex items-center gap-1.5">
+                <Camera className="w-3.5 h-3.5 text-[#356E78]" />
+                <span>{isTe ? 'పనికి ముందు ఫోటో (Before)' : 'Before Photo (Optional)'}</span>
+              </span>
+              <input type="file" accept="image/*" onChange={(e) => handlePickWorkPhoto(e.target.files?.[0], 'before')} className="text-[11px] w-full" />
+              {uBeforePhoto && <img src={uBeforePhoto} alt="Before preview" className="h-24 w-full rounded-lg object-cover border border-[#DFE3D5]" />}
+            </label>
+
+            <label
+              className={`block p-3 rounded-xl border-2 border-dashed text-xs cursor-pointer space-y-1.5 ${
+                uStatus === 'Completed' && !uAfterPhoto
+                  ? 'border-[#D97724] bg-[#FFF6EC]'
+                  : 'border-[#BFC9B4] bg-[#FAF9F3] hover:bg-[#EFF5EA]'
+              }`}
+            >
+              <span className="font-bold text-[#162E21] flex items-center gap-1.5">
+                <Camera className="w-3.5 h-3.5 text-[#1B6B3A]" />
+                <span>
+                  {uStatus === 'Completed'
+                    ? isTe ? 'పని పూర్తయిన ఫోటో (తప్పనిసరి) *' : 'After Photo (Required) *'
+                    : isTe ? 'పని పూర్తయిన ఫోటో (After)' : 'After Photo'}
+                </span>
+              </span>
+              <input type="file" accept="image/*" onChange={(e) => handlePickWorkPhoto(e.target.files?.[0], 'after')} className="text-[11px] w-full" />
+              {uAfterPhoto && <img src={uAfterPhoto} alt="After preview" className="h-24 w-full rounded-lg object-cover border border-[#CFE0C7]" />}
+            </label>
+          </div>
+
+          {uError && (
+            <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700">
+              {uError}
+            </div>
+          )}
+
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setEditingWork(null)} className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer">{isTe ? 'రద్దు' : 'Cancel'}</button>
-            <button type="submit" className="px-4 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-semibold cursor-pointer">{isTe ? 'అప్‌డేట్' : 'Save Update'}</button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingWork(null);
+                setUError('');
+              }}
+              className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer"
+            >
+              {isTe ? 'రద్దు' : 'Cancel'}
+            </button>
+            <button type="submit" disabled={uploadingWorkPhoto} className="px-4 py-2 rounded-lg bg-[#1B6B3A] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer">
+              {uploadingWorkPhoto ? (isTe ? 'అప్‌లోడ్ అవుతోంది...' : 'Uploading...') : (isTe ? 'అప్‌డేట్' : 'Save Update')}
+            </button>
           </div>
         </form>
       </Modal>
+
+      <WardQRPostersModal
+        open={showQr}
+        onClose={() => setShowQr(false)}
+        lang={lang}
+        wards={data.wards}
+        initialWard={sw.id}
+      />
     </div>
   );
 }

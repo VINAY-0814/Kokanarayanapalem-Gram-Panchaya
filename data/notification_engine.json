@@ -1,0 +1,98 @@
+{
+  "contacts": {
+    "sarpanch": {
+      "name": "Sarpanch",
+      "nameTe": "సర్పంచ్",
+      "phone": "",
+      "active": true,
+      "memberUid": ""
+    },
+    "wards": [
+      {
+        "ward": 1,
+        "wardNameEn": "Ward 1",
+        "wardNameTe": "వార్డు 1",
+        "name": "Ward 1 Member",
+        "nameTe": "వార్డు 1 సభ్యుడు",
+        "phone": "",
+        "active": true,
+        "memberUid": ""
+      },
+      {
+        "ward": 2,
+        "wardNameEn": "Ward 2",
+        "wardNameTe": "వార్డు 2",
+        "name": "Ward 2 Member",
+        "nameTe": "వార్డు 2 సభ్యుడు",
+        "phone": "",
+        "active": true,
+        "memberUid": ""
+      },
+      {
+        "ward": 3,
+        "wardNameEn": "Ward 3",
+        "wardNameTe": "వార్డు 3",
+        "name": "Ward 3 Member",
+        "nameTe": "వార్డు 3 సభ్యుడు",
+        "phone": "",
+        "active": true,
+        "memberUid": ""
+      },
+      {
+        "ward": 4,
+        "wardNameEn": "Ward 4",
+        "wardNameTe": "వార్డు 4",
+        "name": "Ward 4 Member",
+        "nameTe": "వార్డు 4 సభ్యుడు",
+        "phone": "",
+        "active": true,
+        "memberUid": ""
+      },
+      {
+        "ward": 5,
+        "wardNameEn": "Ward 5",
+        "wardNameTe": "వార్డు 5",
+        "name": "Ward 5 Member",
+        "nameTe": "వార్డు 5 సభ్యుడు",
+        "phone": "",
+        "active": true,
+        "memberUid": ""
+      },
+      {
+        "ward": 6,
+        "wardNameEn": "Ward 6",
+        "wardNameTe": "వార్డు 6",
+        "name": "Ward 6 Member",
+        "nameTe": "వార్డు 6 సభ్యుడు",
+        "phone": "",
+        "active": true,
+        "memberUid": ""
+      },
+      {
+        "ward": 7,
+        "wardNameEn": "Ward 7",
+        "wardNameTe": "వార్డు 7",
+        "name": "Ward 7 Member",
+        "nameTe": "వార్డు 7 సభ్యుడు",
+        "phone": "",
+        "active": true,
+        "memberUid": ""
+      },
+      {
+        "ward": 8,
+        "wardNameEn": "Ward 8",
+        "wardNameTe": "వార్డు 8",
+        "name": "Ward 8 Member",
+        "nameTe": "వార్డు 8 సభ్యుడు",
+        "phone": "",
+        "active": true,
+        "memberUid": ""
+      }
+    ],
+    "updatedAt": "2026-12-30T05:24:03.681Z"
+  },
+  "sarpanchLogs": [],
+  "wardMemberLogs": [],
+  "citizenLogs": [],
+  "dedupeKeys": {}
+}

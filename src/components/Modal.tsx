@@ -7,10 +7,11 @@ interface ModalProps {
   title?: string;
   subtitle?: string;
   wide?: boolean;
+  maxWidth?: string;
   children: ReactNode;
 }
 
-export function Modal({ open, onClose, title, subtitle, wide = false, children }: ModalProps) {
+export function Modal({ open, onClose, title, subtitle, wide = false, maxWidth, children }: ModalProps) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -33,7 +34,7 @@ export function Modal({ open, onClose, title, subtitle, wide = false, children }
     >
       <div
         className={`bg-white text-[#162E21] rounded-2xl w-full ${
-          wide ? 'max-w-3xl' : 'max-w-xl'
+          maxWidth || (wide ? 'max-w-3xl' : 'max-w-xl')
         } my-auto shadow-2xl border border-[#DFE3D5] overflow-hidden fade-in`}
       >
         {(title || subtitle) && (

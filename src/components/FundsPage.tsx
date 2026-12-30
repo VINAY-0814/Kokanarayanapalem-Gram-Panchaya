@@ -7,6 +7,7 @@ import {
   Printer,
   FileSpreadsheet,
   ZoomIn,
+  Share2,
 } from 'lucide-react';
 import type {
   FinancialsSummary,
@@ -16,7 +17,6 @@ import type {
   SessionRole,
 } from '../types/portal';
 import {
-  compressImage,
   downloadLedgerCSV,
   downloadSingleBillCSV,
   fmtINR,
@@ -24,6 +24,7 @@ import {
   getWardColor,
   getWardLabel,
 } from '../utils/portalHelpers';
+import { uploadMediaFile } from '../lib/smartApi';
 import { Modal } from './Modal';
 
 interface FundsPageProps {
@@ -36,6 +37,7 @@ interface FundsPageProps {
   t: (key: string) => string;
   onAddLedger: (entry: LedgerEntry) => void;
   onZoomPhoto: (src: string, caption: string) => void;
+  onShareFundsSummary?: () => void;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
 
@@ -49,6 +51,7 @@ export function FundsPage({
   t,
   onAddLedger,
   onZoomPhoto,
+  onShareFundsSummary,
   onToast,
 }: FundsPageProps) {
   const isTe = lang === 'te';
@@ -75,6 +78,7 @@ export function FundsPage({
   const [formParty, setFormParty] = useState('');
   const [formProbPhoto, setFormProbPhoto] = useState<string | null>(null);
   const [formWorkPhoto, setFormWorkPhoto] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -96,6 +100,26 @@ export function FundsPage({
 
   const maxCat = Math.max(1, ...catEntries.map(([, v]) => v));
 
+  const monthlyTrend = useMemo(() => {
+    const map = new Map<string, { month: string; income: number; expense: number }>();
+    for (const tx of data.ledger) {
+      const m = (tx.date || '').slice(0, 7);
+      if (!m || m.length !== 7) continue;
+      const cur = map.get(m) || { month: m, income: 0, expense: 0 };
+      if (tx.type === 'income') cur.income += Number(tx.amount || 0);
+      else cur.expense += Number(tx.amount || 0);
+      map.set(m, cur);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => a.month.localeCompare(b.month))
+      .slice(-6);
+  }, [data.ledger]);
+
+  const maxMonthlyVal = Math.max(
+    1,
+    ...monthlyTrend.flatMap((m) => [m.income, m.expense])
+  );
+
   const openAddModal = (mode: 'income' | 'expense') => {
     setAddMode(mode);
     setFormDate(new Date().toISOString().slice(0, 10));
@@ -112,12 +136,19 @@ export function FundsPage({
 
   const handlePhotoUpload = async (file: File | undefined, target: 'prob' | 'work') => {
     if (!file) return;
+    setUploadingPhoto(true);
     try {
-      const compressed = await compressImage(file);
-      if (target === 'prob') setFormProbPhoto(compressed);
-      else setFormWorkPhoto(compressed);
-    } catch {
-      onToast(isTe ? 'ఫోటో చదవడంలో లోపం' : 'Failed to load photo', 'error');
+      const uploaded = await uploadMediaFile(file, file.name || `bill_${target}.jpg`, 'image');
+      if (target === 'prob') setFormProbPhoto(uploaded.url);
+      else setFormWorkPhoto(uploaded.url);
+      onToast(isTe ? 'బిల్లు ఫోటో స్టోరేజ్‌లో సేవ్ అయింది!' : 'Bill photo uploaded to Storage!', 'success');
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : isTe ? 'ఫోటో అప్‌లోడ్ లోపం' : 'Failed to upload photo',
+        'error'
+      );
+    } finally {
+      setUploadingPhoto(false);
     }
   };
 
@@ -227,6 +258,16 @@ export function FundsPage({
             <Printer className="w-3.5 h-3.5" />
             <span>{isTe ? 'ప్రింట్' : 'Print'}</span>
           </button>
+          {onShareFundsSummary && (
+            <button
+              type="button"
+              onClick={onShareFundsSummary}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#25D366] hover:bg-[#1FB658] text-[#0B3B1E] text-xs font-extrabold transition cursor-pointer whitespace-nowrap"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>{isTe ? 'WhatsApp షేర్' : 'Share Summary'}</span>
+            </button>
+          )}
         </div>
 
         {isSarpanch && (
@@ -250,6 +291,67 @@ export function FundsPage({
           </div>
         )}
       </section>
+
+      {/* Month-over-Month Income vs Expense Trend Chart */}
+      {monthlyTrend.length > 0 && (
+        <section className="print-card bg-white border border-[#DFE3D5] rounded-2xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-[#162E21]">
+                {isTe ? 'నెలవారీ ఆదాయం & ఖర్చుల ధోరణి' : 'Month-over-Month Fund Trend'}
+              </h3>
+              <p className="text-[11px] text-[#667B70] mt-0.5">
+                {isTe
+                  ? 'గ్రాంట్ల ఆదాయం మరియు ఖర్చు బిల్లుల నెలవారీ పోలిక'
+                  : 'Monthly comparison of incoming grants vs. recorded bill expenses'}
+              </p>
+            </div>
+            <div className="flex items-center gap-4 text-xs font-semibold">
+              <span className="inline-flex items-center gap-1.5 text-[#1B6B3A]">
+                <span className="w-3 h-3 rounded-sm bg-[#1B6B3A]" />
+                {isTe ? 'ఆదాయం' : 'Income'}
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-[#8C3B2B]">
+                <span className="w-3 h-3 rounded-sm bg-[#8C3B2B]" />
+                {isTe ? 'ఖర్చు' : 'Expense'}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 pt-2 items-end">
+            {monthlyTrend.map((m) => {
+              const incH = Math.max(m.income > 0 ? 8 : 0, Math.round((m.income / maxMonthlyVal) * 140));
+              const expH = Math.max(m.expense > 0 ? 8 : 0, Math.round((m.expense / maxMonthlyVal) * 140));
+              const net = m.income - m.expense;
+              return (
+                <div
+                  key={m.month}
+                  className="bg-[#FAF9F3] border border-[#EBEEE4] rounded-xl p-3 flex flex-col items-center gap-2"
+                >
+                  <div className="h-[144px] w-full flex items-end justify-center gap-2 border-b border-[#DFE3D5] pb-1">
+                    <div
+                      title={`${isTe ? 'ఆదాయం' : 'Income'}: ${fmtINR(m.income)}`}
+                      className="w-5 sm:w-6 rounded-t-md bg-[#1B6B3A] transition-all"
+                      style={{ height: `${incH}px` }}
+                    />
+                    <div
+                      title={`${isTe ? 'ఖర్చు' : 'Expense'}: ${fmtINR(m.expense)}`}
+                      className="w-5 sm:w-6 rounded-t-md bg-[#8C3B2B] transition-all"
+                      style={{ height: `${expH}px` }}
+                    />
+                  </div>
+                  <div className="text-center leading-tight">
+                    <div className="text-xs font-bold text-[#162E21] tabular-nums">{m.month}</div>
+                    <div className={`text-[10px] font-semibold tabular-nums mt-0.5 ${net >= 0 ? 'text-[#1B6B3A]' : 'text-[#A62B22]'}`}>
+                      {net >= 0 ? '+' : '−'}{fmtINR(Math.abs(net))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Spending Breakdown Bars */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -720,9 +822,10 @@ export function FundsPage({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-lg bg-[#1B6B3A] hover:bg-[#14532D] text-white text-xs font-semibold cursor-pointer"
+              disabled={uploadingPhoto}
+              className="px-4 py-2 rounded-lg bg-[#1B6B3A] hover:bg-[#14532D] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
             >
-              {isTe ? 'నమోదు చేయండి' : 'Save Entry'}
+              {uploadingPhoto ? (isTe ? 'ఫోటో అప్‌లోడ్...' : 'Uploading...') : (isTe ? 'నమోదు చేయండి' : 'Save Entry')}
             </button>
           </div>
         </form>

@@ -11,6 +11,13 @@ import {
   Camera,
   CheckCircle2,
   AlertTriangle,
+  Mic,
+  Volume2,
+  Search,
+  Wallet,
+  LayoutGrid,
+  Share2,
+  Landmark,
 } from 'lucide-react';
 import type {
   DuplicateAuditResult,
@@ -26,6 +33,7 @@ import {
   fmtINR,
   getWardColor,
 } from '../utils/portalHelpers';
+import { readAloudText } from '../lib/smartData';
 import { ServiceIcon } from './ServiceIcon';
 
 interface HomePageProps {
@@ -40,8 +48,12 @@ interface HomePageProps {
   onOpenService: (service: PushService) => void;
   onOpenEditNotice: () => void;
   onOpenReportProblem: () => void;
+  onOpenVoiceComplaint: () => void;
   onDownloadLedgerCSV: () => void;
   onSubmitReview: (name: string, stars: number, text: string) => void;
+  bigTileMode: boolean;
+  onToggleBigTileMode: () => void;
+  onShareNotice: () => void;
 }
 
 export function HomePage({
@@ -56,8 +68,12 @@ export function HomePage({
   onOpenService,
   onOpenEditNotice,
   onOpenReportProblem,
+  onOpenVoiceComplaint,
   onDownloadLedgerCSV,
   onSubmitReview,
+  bigTileMode,
+  onToggleBigTileMode,
+  onShareNotice,
 }: HomePageProps) {
   const isTe = lang === 'te';
   const isSarpanch = sessionVerified && role.type === 'sarpanch';
@@ -223,10 +239,25 @@ export function HomePage({
               </button>
               <button
                 type="button"
+                onClick={() => onSwitchTab('services')}
+                className="text-[#162E21] hover:text-[#1B6B3A] underline-offset-4 hover:underline transition cursor-pointer whitespace-nowrap"
+              >
+                {isTe ? 'పత్రాలు & పన్నులు' : 'Certificates & Tax'}
+              </button>
+              <button
+                type="button"
                 onClick={() => onSwitchTab('wards')}
                 className="text-[#162E21] hover:text-[#1B6B3A] underline-offset-4 hover:underline transition cursor-pointer whitespace-nowrap"
               >
                 {isTe ? '8 వార్డులు' : '8 Wards'}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenVoiceComplaint}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#1B6B3A] hover:bg-[#14532D] text-white font-bold transition cursor-pointer whitespace-nowrap shadow-sm"
+              >
+                <Mic className="w-4 h-4 text-[#F4C44E]" />
+                <span>{isTe ? 'మీ సమస్యను చెప్పండి' : 'Speak Your Problem'}</span>
               </button>
               <button
                 type="button"
@@ -236,30 +267,215 @@ export function HomePage({
                 <Camera className="w-4 h-4" />
                 <span>{isTe ? 'ఫోటోతో సమస్య తెలపండి' : 'Report w/ Photo'}</span>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !bigTileMode;
+                  onToggleBigTileMode();
+                  if (next) {
+                    readAloudText(
+                      isTe
+                        ? 'సరళ పెద్ద-బటన్ మోడ్ ప్రారంభమైంది. కావలసిన పెద్ద బటన్‌ను నొక్కండి.'
+                        : 'Easy Big-Tile Mode enabled. Tap any large button below.',
+                      lang
+                    );
+                  }
+                }}
+                className={`flex items-center gap-1.5 px-4 py-2.5 rounded-lg border font-bold transition cursor-pointer whitespace-nowrap ${
+                  bigTileMode
+                    ? 'bg-[#223B38] text-[#F4C44E] border-[#223B38]'
+                    : 'bg-[#EFF5EA] text-[#1B6B3A] border-[#CFE0C7] hover:bg-[#DCEBD7]'
+                }`}
+              >
+                <Volume2 className="w-4 h-4" />
+                <span>{bigTileMode ? (isTe ? 'పూర్తి పోర్టల్' : 'Full Portal') : (isTe ? 'సరళ పెద్ద బటన్లు' : 'Easy Mode')}</span>
+              </button>
             </div>
           </div>
         </div>
       </section>
 
+      {/* PERSISTENT EASY BIG-TILE TELUGU MODE (Rural & Elder Friendly) */}
+      {bigTileMode ? (
+        <section className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-[#162E21]">
+                {isTe ? 'సరళ పెద్ద-బటన్ మోడ్ (ఒకే ట్యాప్)' : 'Easy Big-Tile Village Mode'}
+              </h2>
+              <p className="text-sm text-[#455B50] mt-1">
+                {isTe
+                  ? 'చిన్న అక్షరాలు చదవడం అవసరం లేదు — కావలసిన పెద్ద బటన్‌ను నొక్కండి.'
+                  : 'Large touch targets and clear Telugu labels for effortless mobile access.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onToggleBigTileMode}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-[#DFE3D5] text-xs font-bold text-[#162E21] cursor-pointer hover:border-[#1B6B3A]"
+            >
+              <LayoutGrid className="w-4 h-4 text-[#1B6B3A]" />
+              <span>{isTe ? 'పూర్తి పోర్టల్‌కు వెళ్ళండి' : 'Switch to Full Portal'}</span>
+            </button>
+          </div>
+
+          {/* Live Notice + Audio + WhatsApp Share Card */}
+          <div className="rounded-3xl bg-[#F5EBD7] border-2 border-[#A62B22]/35 p-4 sm:p-5 space-y-3">
+            <div className="flex items-start gap-2.5">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#A62B22] text-white text-[11px] font-bold shrink-0">
+                <Megaphone className="w-3.5 h-3.5" />
+                <span>{isTe ? 'ప్రకటన' : 'Notice'}</span>
+              </span>
+              <p className="text-sm sm:text-base font-bold text-[#162E21] leading-snug">
+                {isTe ? data.noticeTe || data.notice : data.notice}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  readAloudText(
+                    isTe ? `తాజా ప్రకటన: ${data.noticeTe || data.notice}` : `Latest notice: ${data.notice}`,
+                    lang
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#223B38] text-white text-xs sm:text-sm font-bold cursor-pointer"
+              >
+                <Volume2 className="w-4 h-4 text-[#F4C44E]" />
+                <span>{isTe ? 'ప్రకటన వినండి' : 'Read Aloud'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onShareNotice}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#1FB658] text-[#0B3B1E] text-xs sm:text-sm font-extrabold cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>{isTe ? 'WhatsApp లో పంపండి' : 'Share on WhatsApp'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {[
+              {
+                key: 'speak',
+                title: isTe ? 'సమస్య చెప్పండి' : 'Speak Problem',
+                sub: isTe ? 'మైక్ నొక్కి తెలుగులో మాట్లాడండి' : 'Record your complaint by voice',
+                bg: '#D97724',
+                Icon: Mic,
+                speech: isTe ? 'సమస్య చెప్పండి. మైక్ రికార్డర్ తెరుచుకుంటోంది.' : 'Opening voice complaint recorder.',
+                onClick: onOpenVoiceComplaint,
+              },
+              {
+                key: 'photo',
+                title: isTe ? 'ఫోటోతో సమస్య' : 'Report w/ Photo',
+                sub: isTe ? 'ఫోటో తీసి నేరుగా నమోదు చేయండి' : 'Snap a photo & report issue',
+                bg: '#A62B22',
+                Icon: Camera,
+                speech: isTe ? 'ఫోటోతో సమస్య నమోదు పేజీ తెరుచుకుంటోంది.' : 'Opening photo complaint form.',
+                onClick: onOpenReportProblem,
+              },
+              {
+                key: 'status',
+                title: isTe ? 'ఫిర్యాదు స్థితి' : 'Track Problems',
+                sub: isTe ? 'మీ సమస్య ఏ దశలో ఉందో చూడండి' : 'See open & resolved complaints',
+                bg: '#1B6B3A',
+                Icon: Search,
+                speech: isTe ? 'ఫిర్యాదు స్థితి పేజీ తెరుచుకుంటోంది.' : 'Opening complaint tracking page.',
+                onClick: () => onSwitchTab('problems'),
+              },
+              {
+                key: 'scheme',
+                title: isTe ? '₹3,000 పథకం' : '₹3,000 Scheme',
+                sub: isTe ? 'అర్హులు, దరఖాస్తులు & చెల్లింపులు' : 'Eligibility & monthly payouts',
+                bg: '#356E78',
+                Icon: Wallet,
+                speech: isTe ? 'మూడు వేల రూపాయల సంక్షేమ పథకం పేజీ తెరుచుకుంటోంది.' : 'Opening the three thousand rupee welfare scheme page.',
+                onClick: () => onSwitchTab('scheme'),
+              },
+              {
+                key: 'funds',
+                title: isTe ? 'గ్రామ నిధులు' : 'Village Funds',
+                sub: isTe ? 'ఆదాయం, ఖర్చులు & బిల్లుల వివరాలు' : 'Income, expenses & bills',
+                bg: '#14532D',
+                Icon: Landmark,
+                speech: isTe ? 'గ్రామ నిధుల లెడ్జర్ తెరుచుకుంటోంది.' : 'Opening village funds ledger.',
+                onClick: () => onSwitchTab('funds'),
+              },
+              {
+                key: 'meetings',
+                title: isTe ? 'గ్రామ సభ & వార్డులు' : 'Meetings & Wards',
+                sub: isTe ? 'సభ తేదీలు & వార్డు పనుల వివరాలు' : 'Schedules & village resolutions',
+                bg: '#223B38',
+                Icon: Megaphone,
+                speech: isTe ? 'గ్రామ సభ సమావేశాల పేజీ తెరుచుకుంటోంది.' : 'Opening Gram Sabha meetings page.',
+                onClick: () => onSwitchTab('meetings'),
+              },
+            ].map(({ key, title, sub, bg, Icon, speech, onClick }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  readAloudText(speech, lang);
+                  onClick();
+                }}
+                className="rounded-3xl p-6 sm:p-7 text-left text-white shadow-md hover:scale-[1.01] active:scale-[0.98] transition flex flex-col justify-between min-h-[168px] cursor-pointer"
+                style={{ backgroundColor: bg }}
+              >
+                <div className="w-14 h-14 rounded-2xl bg-white/20 flex items-center justify-center">
+                  <Icon className="w-8 h-8 text-white" />
+                </div>
+                <div className="mt-4">
+                  <div className="text-xl sm:text-2xl font-extrabold leading-tight">{title}</div>
+                  <div className="text-xs sm:text-sm text-white/90 mt-1 font-medium">{sub}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : (
+      <>
+
       {/* LIVE NOTICE RIBBON (Gram Sabha Notice) */}
-      <div className="bg-[#F5EBD7] border-y border-[#E3D5BA]">
+      <div
+        role="region"
+        aria-label={isTe ? 'గ్రామ సభ అత్యవసర ప్రకటన' : 'Urgent Gram Sabha Notice'}
+        className="notice-urgent-pulse bg-[#F5EBD7] border-y-2 border-[#A62B22]/45 relative overflow-hidden"
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
-          <div className="flex items-start sm:items-center gap-2.5 text-[#162E21] max-w-4xl">
-            <Megaphone className="w-4 h-4 text-[#D97724] shrink-0 mt-0.5 sm:mt-0" />
-            <span className="leading-snug font-medium">
+          <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center gap-2.5 text-[#162E21] max-w-4xl">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#A62B22] text-white text-[11px] font-bold tracking-wide uppercase shrink-0 shadow-xs">
+              <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                <span className="notice-dot-pulse absolute inline-flex h-full w-full rounded-full bg-[#F4C44E]" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#F4C44E]" />
+              </span>
+              <Megaphone className="w-3.5 h-3.5 shrink-0" />
+              <span>{isTe ? 'అత్యవసరం' : 'Urgent'}</span>
+            </span>
+            <span className="leading-snug font-semibold text-[#162E21]">
               {isTe ? data.noticeTe || data.notice : data.notice}
             </span>
           </div>
-          {isSarpanch && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={onOpenEditNotice}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#D4C3A3] text-[#162E21] text-xs font-semibold hover:border-[#D97724] transition cursor-pointer whitespace-nowrap"
+              onClick={onShareNotice}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1FB658] text-[#0B3B1E] text-xs font-extrabold transition cursor-pointer whitespace-nowrap"
             >
-              <Edit3 className="w-3.5 h-3.5" />
-              <span>{t('editNotice')}</span>
+              <Share2 className="w-3.5 h-3.5" />
+              <span>{isTe ? 'WhatsApp షేర్' : 'Share'}</span>
             </button>
-          )}
+            {isSarpanch && (
+              <button
+                type="button"
+                onClick={onOpenEditNotice}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#D4C3A3] text-[#162E21] text-xs font-semibold hover:border-[#A62B22] transition cursor-pointer whitespace-nowrap"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>{t('editNotice')}</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -657,6 +873,8 @@ export function HomePage({
           </div>
         </div>
       </section>
+      </>
+      )}
     </div>
   );
 }

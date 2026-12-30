@@ -1,0 +1,103 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny safety net
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        ('phone_number' in request.auth.token && request.auth.token.phone_number is string && request.auth.token.phone_number.size() >= 8)
+      );
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'vinaypidugu2005@gmail.com';
+    }
+
+    function isImage() {
+      return request.resource.contentType.matches('image/(jpeg|jpg|png|webp|gif)');
+    }
+
+    function isAudio() {
+      return request.resource.contentType.matches('audio/.*|video/webm');
+    }
+
+    function isVideo() {
+      return request.resource.contentType.matches('video/(mp4|webm|quicktime|3gpp)');
+    }
+
+    function isAllowedDocument() {
+      return isImage() || request.resource.contentType == 'application/pdf';
+    }
+
+    function isSafeSize(maxMb) {
+      return request.resource.size > 0 && request.resource.size <= maxMb * 1024 * 1024;
+    }
+
+    function isUserOfficial() {
+      return isBootstrappedAdmin() || (
+        isVerified()
+        && firestore.exists(/databases/ai-studio-kokanarayanapale-06763b02-2d59-435b-9530-3db51aca35a5/documents/users/$(request.auth.uid))
+        && firestore.get(/databases/ai-studio-kokanarayanapale-06763b02-2d59-435b-9530-3db51aca35a5/documents/users/$(request.auth.uid)).data.role in ['admin', 'sarpanch', 'secretary']
+      );
+    }
+
+    // Citizen complaint attachments (voice audio, photos, video)
+    match /complaints/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isVerified()
+        && request.auth.uid == userId
+        && ((isImage() && isSafeSize(10)) || (isAudio() && isSafeSize(15)) || (isVideo() && isSafeSize(30)));
+      allow delete: if isBootstrappedAdmin() || isUserOfficial() || request.auth.uid == userId;
+    }
+
+    // Shared transparency media (bill receipts, work photos, announcements)
+    match /media/{mediaKind}/{fileName} {
+      allow read: if true;
+      allow create, update: if isVerified()
+        && ((isImage() && isSafeSize(10)) || (isAudio() && isSafeSize(15)) || (isVideo() && isSafeSize(30)));
+      allow delete: if isUserOfficial();
+    }
+
+    // Legacy bill & ledger photos — public transparency read, official write only
+    match /bills/{fileName} {
+      allow read: if true;
+      allow create, update: if isUserOfficial() && isAllowedDocument() && isSafeSize(10);
+      allow delete: if isUserOfficial();
+    }
+
+    // Welfare scheme application supporting documents — strictly isolated to owner & officials!
+    match /scheme/{userId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isUserOfficial());
+      allow create, update: if isVerified()
+        && request.auth.uid == userId
+        && isAllowedDocument()
+        && isSafeSize(10);
+      allow delete: if isUserOfficial();
+    }
+
+    // Public announcement audio / flyers — public read, official write
+    match /announcements/{fileName} {
+      allow read: if true;
+      allow create, update: if isUserOfficial()
+        && ((isImage() && isSafeSize(10)) || (isAudio() && isSafeSize(15)));
+      allow delete: if isUserOfficial();
+    }
+
+    // Ward development photos — public read, official write
+    match /wards/{fileName} {
+      allow read: if true;
+      allow create, update: if isUserOfficial() && isImage() && isSafeSize(10);
+      allow delete: if isUserOfficial();
+    }
+  }
+}

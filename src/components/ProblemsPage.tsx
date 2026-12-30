@@ -8,19 +8,31 @@ import {
   downloadProblemsCSV,
   getWardColor,
 } from '../utils/portalHelpers';
+import { uploadMediaFile } from '../lib/smartApi';
 import { Modal } from './Modal';
+import { SmartComplaintsSection } from './SmartComplaintsSection';
+import type { SmartComplaint, SmartUserProfile } from '../lib/firestoreService';
+import type { OfflineVoiceDraft } from '../lib/offlineQueue';
 
 interface ProblemsPageProps {
   lang: Lang;
   data: PortalData;
   role: SessionRole;
   sessionVerified: boolean;
+  isDemoSandbox?: boolean;
   openReportSignal: number;
   onConsumeReportSignal: () => void;
   onAddProblem: (p: ProblemReport) => void;
   onUpdateProblem: (id: string, status: string, note: string, resPhoto: string | null) => void;
   onZoomPhoto: (src: string, caption: string) => void;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
+  smartComplaints: SmartComplaint[];
+  smartUser: SmartUserProfile | null;
+  offlineDrafts?: OfflineVoiceDraft[];
+  onRetryDraft?: (draft: OfflineVoiceDraft) => Promise<void>;
+  onDeleteDraft?: (id: string) => Promise<void>;
+  onOpenVoiceComplaint: () => void;
+  focusComplaintId?: string | null;
 }
 
 export function ProblemsPage({
@@ -28,12 +40,20 @@ export function ProblemsPage({
   data,
   role,
   sessionVerified,
+  isDemoSandbox = false,
   openReportSignal,
   onConsumeReportSignal,
   onAddProblem,
   onUpdateProblem,
   onZoomPhoto,
   onToast,
+  smartComplaints,
+  smartUser,
+  offlineDrafts,
+  onRetryDraft,
+  onDeleteDraft,
+  onOpenVoiceComplaint,
+  focusComplaintId,
 }: ProblemsPageProps) {
   const isTe = lang === 'te';
   const [wardFilter, setWardFilter] = useState('all');
@@ -61,6 +81,13 @@ export function ProblemsPage({
   const [resStatus, setResStatus] = useState('Resolved');
   const [resNote, setResNote] = useState('');
   const [resPhoto, setResPhoto] = useState<string | null>(null);
+  const [resError, setResError] = useState('');
+
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  const isAuthorizedOfficial =
+    (sessionVerified && role.type === 'sarpanch') ||
+    Boolean(smartUser && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role));
 
   const filtered = useMemo(() => {
     return data.problems.filter((p) => {
@@ -72,12 +99,30 @@ export function ProblemsPage({
 
   const handlePickPhoto = async (file: File | undefined, target: 'report' | 'res') => {
     if (!file) return;
+    setUploadingPhoto(true);
+    setResError('');
     try {
-      const compressed = await compressImage(file);
-      if (target === 'report') setRPhoto(compressed);
-      else setResPhoto(compressed);
-    } catch {
-      onToast(isTe ? 'ఫోటో లోడ్ కాలేదు' : 'Failed to process photo', 'error');
+      if (isDemoSandbox) {
+        const preview = await compressImage(file, 800, 0.72);
+        if (target === 'report') setRPhoto(preview);
+        else setResPhoto(preview);
+        onToast(
+          isTe ? 'డెమో సాండ్‌బాక్స్‌లో ఫోటో జోడించబడింది (లోకల్ మాత్రమే).' : 'Photo attached locally in Demo Sandbox.',
+          'success'
+        );
+        return;
+      }
+      const uploaded = await uploadMediaFile(file, file.name || 'problem.jpg', 'image');
+      if (target === 'report') setRPhoto(uploaded.url);
+      else setResPhoto(uploaded.url);
+      onToast(isTe ? 'ఫోటో సురక్షితంగా అప్‌లోడ్ అయింది!' : 'Photo uploaded to Storage!', 'success');
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : isTe ? 'ఫోటో అప్‌లోడ్ కాలేదు' : 'Failed to upload photo',
+        'error'
+      );
+    } finally {
+      setUploadingPhoto(false);
     }
   };
 
@@ -117,6 +162,15 @@ export function ProblemsPage({
   const handleSubmitResolve = (e: FormEvent) => {
     e.preventDefault();
     if (!resolving) return;
+    if (resStatus === 'Resolved' && !resPhoto) {
+      const msg = isTe
+        ? 'సమస్యను "పరిష్కారమైంది (Resolved)" గా మార్చడానికి ముందు పని పూర్తయిన ఫోటో తప్పనిసరిగా అప్‌లోడ్ చేయాలి.'
+        : 'A resolution proof photo is required before marking this problem as Resolved.';
+      setResError(msg);
+      onToast(msg, 'error');
+      return;
+    }
+    setResError('');
     onUpdateProblem(resolving.id, resStatus, resNote.trim(), resPhoto);
     setResolving(null);
     setResPhoto(null);
@@ -124,9 +178,27 @@ export function ProblemsPage({
   };
 
   return (
-    <div id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-      {/* Toolbar */}
-      <section className="no-print flex flex-wrap items-center justify-between gap-3">
+    <div id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+      {/* AI Voice Complaints, Ward Routing, Tracking & Privacy-Safe Map */}
+      <SmartComplaintsSection
+        lang={lang}
+        complaints={smartComplaints}
+        user={smartUser}
+        offlineDrafts={offlineDrafts}
+        onRetryDraft={onRetryDraft}
+        onDeleteDraft={onDeleteDraft}
+        onOpenVoiceComplaint={onOpenVoiceComplaint}
+        onZoomPhoto={onZoomPhoto}
+        onToast={onToast}
+        focusComplaintId={focusComplaintId}
+      />
+
+      <div className="border-t border-[#DFE3D5] pt-6">
+        <h3 className="text-base sm:text-lg font-bold text-[#162E21] mb-4">
+          {isTe ? 'గ్రామ ఫోటో ఫిర్యాదుల ఆర్కైవ్' : 'Village Photo Problem Archive'}
+        </h3>
+        {/* Toolbar */}
+        <section className="no-print flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={wardFilter}
@@ -155,7 +227,7 @@ export function ProblemsPage({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => downloadProblemsCSV(data.problems)}
+            onClick={() => downloadProblemsCSV(data.problems, !isAuthorizedOfficial)}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#DFE3D5] text-[#162E21] hover:border-[#1B6B3A] text-xs font-semibold cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
@@ -233,7 +305,7 @@ export function ProblemsPage({
                     <span>
                       {isTe ? p.reporterTe || p.reporter : p.reporter} · {p.date}
                     </span>
-                    {canEditWard(role, sessionVerified, p.ward) && (
+                    {canEditWard(role, sessionVerified || isDemoSandbox, p.ward) && (
                       <button
                         type="button"
                         onClick={() => {
@@ -241,6 +313,7 @@ export function ProblemsPage({
                           setResStatus(p.status === 'Resolved' ? 'Resolved' : 'In Progress');
                           setResNote(p.note || '');
                           setResPhoto(p.resPhoto || null);
+                          setResError('');
                         }}
                         className="font-semibold text-[#1B6B3A] hover:underline cursor-pointer"
                       >
@@ -263,6 +336,7 @@ export function ProblemsPage({
           );
         })}
       </section>
+      </div>
 
       {/* Report Problem Modal */}
       <Modal
@@ -307,7 +381,7 @@ export function ProblemsPage({
           {rPhoto && <img src={rPhoto} alt="preview" className="h-32 rounded-lg object-cover border border-[#DFE3D5]" />}
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setShowReport(false)} className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer">{isTe ? 'రద్దు' : 'Cancel'}</button>
-            <button type="submit" className="px-4 py-2 rounded-lg bg-[#D97724] hover:bg-[#B85D12] text-white text-xs font-semibold cursor-pointer">{isTe ? 'సమస్య పంపండి' : 'Submit Report'}</button>
+            <button type="submit" disabled={uploadingPhoto} className="px-4 py-2 rounded-lg bg-[#D97724] hover:bg-[#B85D12] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer">{uploadingPhoto ? (isTe ? 'అప్‌లోడ్ అవుతోంది...' : 'Uploading...') : (isTe ? 'సమస్య పంపండి' : 'Submit Report')}</button>
           </div>
         </form>
       </Modal>
@@ -315,24 +389,61 @@ export function ProblemsPage({
       {/* Resolve / Update Problem Modal */}
       <Modal
         open={!!resolving}
-        onClose={() => setResolving(null)}
+        onClose={() => {
+          setResolving(null);
+          setResError('');
+        }}
         title={resolving ? `${resolving.id} · ${isTe ? 'స్థితి అప్‌డేట్' : 'Update Status'}` : ''}
       >
         <form onSubmit={handleSubmitResolve} className="space-y-3.5 text-xs sm:text-sm">
-          <select value={resStatus} onChange={(e) => setResStatus(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]">
+          <select
+            value={resStatus}
+            onChange={(e) => {
+              setResStatus(e.target.value);
+              setResError('');
+            }}
+            className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]"
+          >
             <option value="Open">Open</option>
             <option value="In Progress">In Progress</option>
-            <option value="Resolved">Resolved</option>
+            <option value="Resolved">Resolved ({isTe ? 'ఫోటో తప్పనిసరి' : 'Photo Required'})</option>
           </select>
           <textarea rows={3} placeholder={isTe ? 'చర్య గమనిక...' : 'Action / resolution note...'} value={resNote} onChange={(e) => setResNote(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]" />
-          <label className="block p-3 rounded-xl border border-dashed border-[#BFC9B4] text-xs cursor-pointer">
-            <span className="font-semibold block mb-1">{isTe ? 'పరిష్కార ఫోటో (ఐచ్ఛికం)' : 'Resolution Proof Photo (Optional)'}</span>
+          <label
+            className={`block p-3.5 rounded-xl border-2 border-dashed text-xs cursor-pointer transition ${
+              resStatus === 'Resolved' && !resPhoto
+                ? 'border-[#D97724] bg-[#FFF6EC]'
+                : 'border-[#BFC9B4] bg-[#FAF9F3] hover:bg-[#EFF5EA]'
+            }`}
+          >
+            <span className="font-bold flex items-center gap-1.5 mb-1 text-[#162E21]">
+              <Camera className="w-4 h-4 text-[#1B6B3A]" />
+              <span>
+                {resStatus === 'Resolved'
+                  ? isTe ? 'పరిష్కార ఫోటో (తప్పనిసరి) *' : 'Resolution Proof Photo (Required) *'
+                  : isTe ? 'పరిష్కార ఫోటో (ఐచ్ఛికం)' : 'Resolution Proof Photo (Optional)'}
+              </span>
+            </span>
             <input type="file" accept="image/*" onChange={(e) => handlePickPhoto(e.target.files?.[0], 'res')} />
           </label>
-          {resPhoto && <img src={resPhoto} alt="resolution preview" className="h-28 rounded-lg object-cover border border-[#DFE3D5]" />}
+          {resError && (
+            <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700">
+              {resError}
+            </div>
+          )}
+          {resPhoto && <img src={resPhoto} alt="resolution preview" className="h-32 rounded-lg object-cover border border-[#DFE3D5]" />}
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setResolving(null)} className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer">{isTe ? 'రద్దు' : 'Cancel'}</button>
-            <button type="submit" className="px-4 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-semibold cursor-pointer">{isTe ? 'సేవ్' : 'Save Update'}</button>
+            <button
+              type="button"
+              onClick={() => {
+                setResolving(null);
+                setResError('');
+              }}
+              className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer"
+            >
+              {isTe ? 'రద్దు' : 'Cancel'}
+            </button>
+            <button type="submit" disabled={uploadingPhoto} className="px-4 py-2 rounded-lg bg-[#1B6B3A] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer">{uploadingPhoto ? (isTe ? 'అప్‌లోడ్ అవుతోంది...' : 'Uploading...') : (isTe ? 'సేవ్' : 'Save Update')}</button>
           </div>
         </form>
       </Modal>

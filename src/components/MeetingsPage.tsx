@@ -1,8 +1,15 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Calendar, Clock, MapPin, Download, Plus, MessageSquarePlus, FileEdit } from 'lucide-react';
+import { Calendar, Clock, MapPin, Download, Plus, MessageSquarePlus, FileEdit, Sparkles, Loader2, Share2 } from 'lucide-react';
 import type { Lang, MeetingInput, MeetingRecord, PortalData, SessionRole } from '../types/portal';
 import { downloadMeetingsCSV, downloadSingleMeetingCSV, getWardColor } from '../utils/portalHelpers';
+import { generateMeetingMinutesWithAi } from '../lib/smartApi';
 import { Modal } from './Modal';
+import { GramSabhaSmartPanel } from './GramSabhaSmartPanel';
+import type {
+  SmartAnnouncement,
+  SmartPoll,
+  SmartUserProfile,
+} from '../lib/firestoreService';
 
 interface MeetingsPageProps {
   lang: Lang;
@@ -11,8 +18,20 @@ interface MeetingsPageProps {
   sessionVerified: boolean;
   onAddMeeting: (m: MeetingRecord) => void;
   onAddInput: (meetingId: string, input: MeetingInput) => void;
-  onUpdateMinutes: (meetingId: string, decisions: string, attendance: string, status: string) => void;
+  onUpdateMinutes: (
+    meetingId: string,
+    decisions: string,
+    attendance: string,
+    status: string,
+    decisionsTe?: string,
+    attendanceTe?: string
+  ) => void;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
+  onShareMeeting?: (m: MeetingRecord) => void;
+  smartUser: SmartUserProfile | null;
+  smartAnnouncements: SmartAnnouncement[];
+  smartPolls: SmartPoll[];
+  onSignInGoogle: () => Promise<void>;
 }
 
 export function MeetingsPage({
@@ -24,6 +43,11 @@ export function MeetingsPage({
   onAddInput,
   onUpdateMinutes,
   onToast,
+  onShareMeeting,
+  smartUser,
+  smartAnnouncements,
+  smartPolls,
+  onSignInGoogle,
 }: MeetingsPageProps) {
   const isTe = lang === 'te';
   const isSarpanch = sessionVerified && role.type === 'sarpanch';
@@ -48,8 +72,11 @@ export function MeetingsPage({
 
   // Edit Minutes Form
   const [edDec, setEdDec] = useState('');
+  const [edDecTe, setEdDecTe] = useState('');
   const [edAtt, setEdAtt] = useState('');
+  const [edAttTe, setEdAttTe] = useState('');
   const [edStatus, setEdStatus] = useState('Completed');
+  const [generatingAi, setGeneratingAi] = useState(false);
 
   const filtered = useMemo(
     () =>
@@ -103,16 +130,76 @@ export function MeetingsPage({
     onToast(isTe ? 'మీ ఇన్‌పుట్ సమావేశంలో జోడించబడింది!' : 'Meeting input added!', 'success');
   };
 
+  const handleGenerateAiMinutes = async () => {
+    if (!editTarget) return;
+    if (!smartUser) {
+      onToast(
+        isTe ? 'AI తీర్మానాల కోసం ముందుగా Google/OTP తో సైన్ ఇన్ చేయండి.' : 'Sign in first to generate AI minutes.',
+        'info'
+      );
+      return;
+    }
+    setGeneratingAi(true);
+    try {
+      const result = await generateMeetingMinutesWithAi({
+        title: editTarget.title || editTarget.titleTe,
+        agenda: `${editTarget.agenda}\n${editTarget.agendaTe || ''}`.trim(),
+        existingNotes: edDec || edDecTe,
+        attendance: edAtt || editTarget.attendance || '',
+        inputs: editTarget.inputs || [],
+      });
+      const combinedEn = [result.decisionsEn, result.actionItemsEn ? `\nAction Items:\n${result.actionItemsEn}` : '']
+        .filter(Boolean)
+        .join('\n');
+      const combinedTe = [result.decisionsTe, result.actionItemsTe ? `\nతదుపరి చర్యలు:\n${result.actionItemsTe}` : '']
+        .filter(Boolean)
+        .join('\n');
+      setEdDec(combinedEn);
+      setEdDecTe(combinedTe);
+      if (result.attendanceEn) setEdAtt(result.attendanceEn);
+      if (result.attendanceTe) setEdAttTe(result.attendanceTe);
+      setEdStatus('Completed');
+      onToast(
+        isTe ? 'AI తెలుగు & ఇంగ్లీష్ తీర్మానాలు సిద్ధమయ్యాయి!' : 'AI bilingual meeting minutes generated!',
+        'success'
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : isTe ? 'AI తీర్మానాలు రూపొందించలేకపోయాము.' : 'Could not generate AI minutes.',
+        'error'
+      );
+    } finally {
+      setGeneratingAi(false);
+    }
+  };
+
   const handleUpdateMinutes = (e: FormEvent) => {
     e.preventDefault();
     if (!editTarget) return;
-    onUpdateMinutes(editTarget.id, edDec.trim(), edAtt.trim(), edStatus);
+    onUpdateMinutes(
+      editTarget.id,
+      edDec.trim(),
+      edAtt.trim(),
+      edStatus,
+      (edDecTe || edDec).trim(),
+      (edAttTe || edAtt).trim()
+    );
     setEditTarget(null);
     onToast(isTe ? 'తీర్మానాలు సేవ్ చేయబడ్డాయి!' : 'Minutes saved!', 'success');
   };
 
   return (
-    <div id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+    <div id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+      {/* Live Voice Announcements & Authenticated Duplicate-Locked Polls */}
+      <GramSabhaSmartPanel
+        lang={lang}
+        user={smartUser}
+        announcements={smartAnnouncements}
+        polls={smartPolls}
+        onSignInGoogle={onSignInGoogle}
+        onToast={onToast}
+      />
+
       {/* Toolbar */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1 p-1 bg-white border border-[#DFE3D5] rounded-lg">
@@ -223,13 +310,26 @@ export function MeetingsPage({
                     onClick={() => {
                       setEditTarget(m);
                       setEdDec(m.decisions);
+                      setEdDecTe(m.decisionsTe || m.decisions);
                       setEdAtt(m.attendance);
+                      setEdAttTe(m.attendanceTe || m.attendance);
                       setEdStatus(m.status);
                     }}
                     className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#FDEFE0] border border-[#E7C7A3] text-[#B85D12] text-xs font-semibold cursor-pointer"
                   >
                     <FileEdit className="w-3.5 h-3.5" />
                     <span>{isTe ? 'తీర్మానాలు' : 'Edit Minutes'}</span>
+                  </button>
+                )}
+                {onShareMeeting && (
+                  <button
+                    type="button"
+                    onClick={() => onShareMeeting(m)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1FB658] text-[#0B3B1E] text-xs font-extrabold cursor-pointer"
+                    title={isTe ? 'WhatsApp లో షేర్ చేయండి' : 'Share on WhatsApp'}
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{isTe ? 'షేర్' : 'Share'}</span>
                   </button>
                 )}
                 <button
@@ -351,14 +451,49 @@ export function MeetingsPage({
         open={!!editTarget}
         onClose={() => setEditTarget(null)}
         title={isTe ? 'సమావేశ తీర్మానాలు అప్‌డేట్' : 'Edit Meeting Minutes'}
+        wide
       >
         <form onSubmit={handleUpdateMinutes} className="space-y-3.5 text-xs sm:text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#EFF5EA] border border-[#CFE0C7] rounded-xl p-3">
+            <span className="text-xs text-[#162E21] font-medium">
+              {isTe
+                ? 'ఎజెండా మరియు వార్డు ఇన్‌పుట్ల నుండి AI తో తెలుగు & ఇంగ్లీష్ తీర్మానాలు రూపొందించండి.'
+                : 'Auto-draft formal Telugu & English resolutions from the agenda and ward member inputs.'}
+            </span>
+            <button
+              type="button"
+              disabled={generatingAi}
+              onClick={() => {
+                handleGenerateAiMinutes().catch(() => undefined);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1B6B3A] hover:bg-[#14532D] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shrink-0"
+            >
+              {generatingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              <span>{generatingAi ? (isTe ? 'రూపొందిస్తోంది...' : 'Drafting...') : (isTe ? 'AI తీర్మానాలు రూపొందించండి' : 'Generate AI Minutes')}</span>
+            </button>
+          </div>
           <select value={edStatus} onChange={(e) => setEdStatus(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]">
             <option value="Upcoming">Upcoming</option>
             <option value="Completed">Completed</option>
           </select>
-          <textarea required rows={3} placeholder={isTe ? 'తీర్మానాలు / నిర్ణయాలు' : 'Decisions / resolutions'} value={edDec} onChange={(e) => setEdDec(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]" />
-          <input placeholder={isTe ? 'హాజరు వివరాలు' : 'Attendance summary'} value={edAtt} onChange={(e) => setEdAtt(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]" />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-[#455B50] mb-1">
+                {isTe ? 'తెలుగు తీర్మానాలు *' : 'Telugu Resolutions *'}
+              </label>
+              <textarea required rows={4} placeholder="తెలుగు తీర్మానాలు / నిర్ణయాలు" value={edDecTe} onChange={(e) => setEdDecTe(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#455B50] mb-1">
+                {isTe ? 'ఇంగ్లీష్ తీర్మానాలు *' : 'English Resolutions *'}
+              </label>
+              <textarea required rows={4} placeholder="Decisions / resolutions" value={edDec} onChange={(e) => setEdDec(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]" />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <input placeholder={isTe ? 'హాజరు వివరాలు (తెలుగు)' : 'Attendance summary (Telugu)'} value={edAttTe} onChange={(e) => setEdAttTe(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]" />
+            <input placeholder={isTe ? 'హాజరు వివరాలు (English)' : 'Attendance summary (English)'} value={edAtt} onChange={(e) => setEdAtt(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]" />
+          </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setEditTarget(null)} className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer">{isTe ? 'రద్దు' : 'Cancel'}</button>
             <button type="submit" className="px-4 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-semibold cursor-pointer">{isTe ? 'సేవ్' : 'Save Minutes'}</button>

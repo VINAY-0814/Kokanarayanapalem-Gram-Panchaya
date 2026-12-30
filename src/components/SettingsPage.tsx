@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Plus, Trash2, RotateCcw, Megaphone, UserCheck } from 'lucide-react';
+import { Plus, Trash2, RotateCcw, Megaphone, UserCheck, Smartphone, ShieldCheck } from 'lucide-react';
 import type {
   Announcement,
   Lang,
@@ -9,7 +9,9 @@ import type {
   TeFont,
   TextSize,
 } from '../types/portal';
+import type { SmartAnnouncement, SmartUserProfile } from '../lib/firestoreService';
 import { Modal } from './Modal';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsPageProps {
   lang: Lang;
@@ -18,6 +20,8 @@ interface SettingsPageProps {
   data: PortalData;
   role: SessionRole;
   sessionVerified: boolean;
+  smartUser: SmartUserProfile | null;
+  smartAnnouncements: SmartAnnouncement[];
   onToggleLang: () => void;
   onChangeTeFont: (f: TeFont) => void;
   onChangeTextSize: (s: TextSize) => void;
@@ -36,6 +40,8 @@ export function SettingsPage({
   data,
   role,
   sessionVerified,
+  smartUser,
+  smartAnnouncements,
   onToggleLang,
   onChangeTeFont,
   onChangeTextSize,
@@ -47,6 +53,9 @@ export function SettingsPage({
   onToast,
 }: SettingsPageProps) {
   const isTe = lang === 'te';
+  const isOfficial =
+    (sessionVerified && role.type === 'sarpanch') ||
+    Boolean(smartUser && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role));
   const canPost = sessionVerified && (role.type === 'sarpanch' || role.type === 'ward');
 
   const [showAddAnn, setShowAddAnn] = useState(false);
@@ -182,8 +191,8 @@ export function SettingsPage({
               </div>
               <div className="text-xs text-[#455B50]">
                 {isTe
-                  ? 'సమస్యలు నమోదు చేయడానికి, బిల్లులు అప్‌డేట్ చేయడానికి లేదా ప్రకటనలు వేయడానికి OTP ద్వారా సైన్ ఇన్ చేయండి.'
-                  : 'Sign in with OTP as Citizen, Ward Member, or Sarpanch to unlock edit controls.'}
+                  ? 'సమస్యలు నమోదు చేయడానికి, దరఖాస్తులు ట్రాక్ చేయడానికి లేదా అధికారిక అప్‌డేట్ల కోసం Google లేదా Firebase ఫోన్ OTP ద్వారా సైన్ ఇన్ చేయండి.'
+                  : 'Sign in with Google or Firebase Phone OTP to file routed complaints, apply for the ₹3,000 scheme, or manage official records.'}
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -221,31 +230,57 @@ export function SettingsPage({
                 </button>
               )}
             </div>
+
+            <div className="pt-3 border-t border-[#EBEEE4] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-[#455B50]">
+                <Smartphone className="w-4 h-4 text-[#1B6B3A] shrink-0" />
+                <span>
+                  {isTe
+                    ? 'ఆఫ్‌లైన్ సపోర్ట్‌తో మీ ఫోన్‌లో యాప్‌లా ఇన్‌స్టాల్ చేసుకోండి.'
+                    : 'Install on your phone home screen for fast offline village access.'}
+                </span>
+              </div>
+              <PWAInstallButton lang={lang} variant="full" />
+            </div>
           </div>
 
           <div className="pt-4 border-t border-[#EBEEE4] flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-[#667B70]">
               {isTe ? 'చివరి అప్‌డేట్:' : 'Last updated:'} {data.meta.lastUpdated}
             </span>
-            <button
-              type="button"
-              onClick={() => setConfirmReset(true)}
-              className="inline-flex items-center gap-1.5 text-[#A62B22] font-semibold hover:underline cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>{isTe ? 'డెమో డేటా రీసెట్' : 'Reset Demo Data'}</span>
-            </button>
+            {isOfficial ? (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="inline-flex items-center gap-1.5 text-[#A62B22] font-semibold hover:underline cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{isTe ? 'స్థానిక కాష్ రీసెట్' : 'Reset Local Cache'}</span>
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-[#667B70]">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#1B6B3A]" />
+                {isTe ? 'అధికారుల రక్షణలో ఉంది' : 'Admin-protected cache'}
+              </span>
+            )}
           </div>
         </section>
       </div>
 
-      {/* Announcements Manager */}
+      {/* Unified Live Announcements View */}
       <section className="bg-white border border-[#DFE3D5] rounded-2xl overflow-hidden">
         <div className="px-5 py-4 bg-[#FAF9F3] border-b border-[#DFE3D5] flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-base sm:text-lg font-bold text-[#162E21] flex items-center gap-2">
-            <Megaphone className="w-4 h-4 text-[#D97724]" />
-            <span>{isTe ? 'పంచాయతీ ప్రకటనలు' : 'Village Announcements'}</span>
-          </h3>
+          <div>
+            <h3 className="text-base sm:text-lg font-bold text-[#162E21] flex items-center gap-2">
+              <Megaphone className="w-4 h-4 text-[#D97724]" />
+              <span>{isTe ? 'పంచాయతీ ప్రకటనలు (లైవ్)' : 'Village Announcements (Live)'}</span>
+            </h3>
+            <p className="text-[11px] text-[#667B70] mt-0.5">
+              {isTe
+                ? 'గ్రామ సభ మరియు వార్డు ప్రకటనలు ఇప్పుడు Firestore తో సింక్ చేయబడ్డాయి.'
+                : 'Synced with live Firestore announcements across all villagers.'}
+            </p>
+          </div>
           {canPost && (
             <button
               type="button"
@@ -259,6 +294,28 @@ export function SettingsPage({
         </div>
 
         <div className="divide-y divide-[#EBEEE4]">
+          {smartAnnouncements.length > 0 &&
+            smartAnnouncements.map((a) => (
+              <article key={`live-${a.id}`} className="p-5 flex items-start justify-between gap-4 bg-[#EFF5EA]/35">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-semibold text-[#1B6B3A]">{isTe ? 'లైవ్ ప్రకటన' : 'Live Synced'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className={a.priority === 'urgent' ? 'text-[#A62B22] font-semibold' : 'text-[#1B6B3A] font-medium'}>
+                      {a.priority === 'urgent' ? (isTe ? 'అత్యవసరం' : 'Urgent') : (isTe ? 'సాధారణం' : 'Notice')}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#455B50]">{a.postedByName}</span>
+                  </div>
+                  <h4 className="text-sm sm:text-base font-bold text-[#162E21]">
+                    {isTe ? a.titleTe || a.titleEn : a.titleEn || a.titleTe}
+                  </h4>
+                  <p className="text-xs sm:text-sm text-[#455B50] leading-relaxed">
+                    {isTe ? a.bodyTe || a.bodyEn : a.bodyEn || a.bodyTe}
+                  </p>
+                </div>
+              </article>
+            ))}
           {data.announcements.map((a) => (
             <article key={a.id} className="p-5 flex items-start justify-between gap-4">
               <div className="space-y-1">
@@ -313,16 +370,16 @@ export function SettingsPage({
         </form>
       </Modal>
 
-      {/* Reset Demo Data Modal */}
+      {/* Reset Local Cache Modal */}
       <Modal
         open={confirmReset}
         onClose={() => setConfirmReset(false)}
-        title={isTe ? 'డెమో డేటా రీసెట్ నిర్ధారణ' : 'Reset Demo Data'}
+        title={isTe ? 'స్థానిక బ్రౌజర్ కాష్ రీసెట్' : 'Reset Local Browser Cache'}
       >
         <p className="text-sm text-[#455B50] leading-relaxed">
           {isTe
-            ? 'ఇది మీరు చేసిన అన్ని స్థానిక మార్పులను తొలగించి, ప్రారంభ గ్రామ పంచాయతీ డేటాను పునరుద్ధరిస్తుంది.'
-            : 'This restores the original Kokanarayanapalem Gram Panchayat sample records in local storage.'}
+            ? 'ఇది ఈ బ్రౌజర్‌లో నిల్వ చేసిన స్థానిక కాష్ డేటాను మాత్రమే రీసెట్ చేస్తుంది. లైవ్ Firestore డేటాబేస్‌లోని రికార్డులు సురక్షితంగా ఉంటాయి.'
+            : 'This only clears the local browser preview cache and restores sample seed defaults until live Firestore sync reloads. Live records in Firestore are NOT deleted.'}
         </p>
         <div className="flex justify-end gap-2 mt-5">
           <button type="button" onClick={() => setConfirmReset(false)} className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer">{isTe ? 'రద్దు' : 'Cancel'}</button>
@@ -334,7 +391,7 @@ export function SettingsPage({
             }}
             className="px-4 py-2 rounded-lg bg-[#A62B22] text-white text-xs font-semibold cursor-pointer"
           >
-            {isTe ? 'రీసెట్ చేయండి' : 'Reset Data'}
+            {isTe ? 'కాష్ రీసెట్ చేయండి' : 'Reset Local Cache'}
           </button>
         </div>
       </Modal>

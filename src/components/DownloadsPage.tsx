@@ -1,5 +1,7 @@
-import { Download, FileJson, FileSpreadsheet, ShieldCheck } from 'lucide-react';
-import type { Lang, PortalData } from '../types/portal';
+import { useState } from 'react';
+import { Download, FileJson, FileSpreadsheet, FileText, Lock, ShieldCheck } from 'lucide-react';
+import type { FinancialsSummary, Lang, PortalData, SessionRole, TabId } from '../types/portal';
+import type { SmartComplaint, SmartUserProfile } from '../lib/firestoreService';
 import {
   downloadDisbursedCSV,
   downloadEligibilityCSV,
@@ -10,15 +12,112 @@ import {
   downloadWardsCSV,
   downloadWorksCSV,
 } from '../utils/portalHelpers';
+import { TransparencyReportModal } from './TransparencyReportModal';
 
 interface DownloadsPageProps {
   lang: Lang;
   data: PortalData;
+  financials: FinancialsSummary;
+  complaints: SmartComplaint[];
+  role: SessionRole;
+  sessionVerified: boolean;
+  isDemoSandbox?: boolean;
+  smartUser: SmartUserProfile | null;
+  onSwitchTab: (tab: TabId) => void;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
 
-export function DownloadsPage({ lang, data, onToast }: DownloadsPageProps) {
+export function DownloadsPage({
+  lang,
+  data,
+  financials,
+  complaints,
+  role,
+  sessionVerified,
+  isDemoSandbox = false,
+  smartUser,
+  onSwitchTab,
+  onToast,
+}: DownloadsPageProps) {
   const isTe = lang === 'te';
+  const [showPdfReport, setShowPdfReport] = useState(false);
+  const isAuthorizedOfficial =
+    (sessionVerified && role.type === 'sarpanch') ||
+    Boolean(smartUser && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role));
+  const isSandboxOfficial = !isAuthorizedOfficial && isDemoSandbox && role.type === 'sarpanch';
+  const canViewDownloads = isAuthorizedOfficial || isSandboxOfficial;
+
+  if (!canViewDownloads) {
+    return (
+      <div id="main-content" className="max-w-3xl mx-auto px-4 sm:px-6 py-12 space-y-5">
+        <section className="bg-[#EFF5EA] border border-[#CFE0C7] rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h3 className="text-base font-bold text-[#162E21] flex items-center gap-2">
+              <FileText className="w-5 h-5 text-[#1B6B3A]" />
+              <span>
+                {isTe
+                  ? 'పబ్లిక్ ద్విభాషా పారదర్శకత నివేదిక (PDF)'
+                  : 'Public Bilingual Transparency Report (PDF)'}
+              </span>
+            </h3>
+            <p className="text-xs text-[#455B50] leading-relaxed">
+              {isTe
+                ? 'వ్యక్తిగత వివరాలు లేకుండా నిధుల నిల్వ, వార్డు బడ్జెట్లు, సంక్షేమ సంఖ్యలు మరియు ఫిర్యాదుల పరిష్కార శాతంతో కూడిన PDF నివేదిక.'
+                : 'Privacy-safe summary PDF with funds balance, ward budgets, welfare counts, and complaint resolution rates (no personal IDs or phones).'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowPdfReport(true)}
+            className="px-4 py-2.5 rounded-xl bg-[#1B6B3A] hover:bg-[#14532D] text-white text-xs sm:text-sm font-bold shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
+          >
+            <FileText className="w-4 h-4" />
+            <span>{isTe ? 'PDF నివేదిక తెరవండి' : 'Open PDF Report'}</span>
+          </button>
+        </section>
+
+        <section className="bg-white border-2 border-[#D97724]/30 rounded-2xl p-8 text-center space-y-4 shadow-sm">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-[#FDEFE0] text-[#B85D12] flex items-center justify-center">
+            <Lock className="w-7 h-7" />
+          </div>
+          <h3 className="text-xl font-bold text-[#162E21]">
+            {isTe ? 'అధికారుల లాగిన్ మాత్రమే (CSV / JSON)' : 'Official Sign-In Required (CSV / JSON)'}
+          </h3>
+          <p className="text-sm text-[#455B50] leading-relaxed max-w-xl mx-auto">
+            {isTe
+              ? 'ప్రజల వ్యక్తిగత వివరాలు (ఫోన్ నంబర్లు, రేషన్ కార్డులు, ఆధార్ అంకెలు) రక్షించేందుకు అన్ని CSV మరియు JSON బ్యాకప్ డౌన్‌లోడ్‌లు ధృవీకరించిన సర్పంచ్, కార్యదర్శి లేదా అడ్మిన్ లాగిన్‌కు మాత్రమే పరిమితం చేయబడ్డాయి.'
+              : 'To protect citizen privacy (phone numbers, ration card IDs, and Aadhaar references), all CSV and JSON backup exports are restricted to verified Sarpanch, Secretary, or Admin accounts.'}
+          </p>
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => onSwitchTab('login-sarpanch')}
+              className="px-5 py-2.5 rounded-xl bg-[#1B6B3A] hover:bg-[#14532D] text-white text-xs sm:text-sm font-semibold transition cursor-pointer"
+            >
+              {isTe ? 'సర్పంచ్ / అధికారుల లాగిన్' : 'Official Sign In'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSwitchTab('funds')}
+              className="px-5 py-2.5 rounded-xl border border-[#DFE3D5] bg-[#FAF9F3] hover:border-[#1B6B3A] text-[#162E21] text-xs sm:text-sm font-semibold transition cursor-pointer"
+            >
+              {isTe ? 'పబ్లిక్ నిధులు చూడండి' : 'View Public Funds'}
+            </button>
+          </div>
+        </section>
+
+        {showPdfReport && (
+          <TransparencyReportModal
+            lang={lang}
+            data={data}
+            financials={financials}
+            complaints={complaints}
+            onClose={() => setShowPdfReport(false)}
+          />
+        )}
+      </div>
+    );
+  }
 
   const items = [
     {
@@ -39,8 +138,11 @@ export function DownloadsPage({ lang, data, onToast }: DownloadsPageProps) {
         : 'Verified families with House ID, Ration Card, and Aadhaar last-4 audit fields.',
       count: `${data.beneficiaries.length} families`,
       action: () => {
-        downloadEligibilityCSV(data.beneficiaries);
-        onToast('Eligibility CSV downloaded', 'success');
+        downloadEligibilityCSV(data.beneficiaries, !isAuthorizedOfficial);
+        onToast(
+          isAuthorizedOfficial ? 'Eligibility CSV downloaded' : 'Masked demo eligibility CSV downloaded',
+          'success'
+        );
       },
     },
     {
@@ -83,8 +185,11 @@ export function DownloadsPage({ lang, data, onToast }: DownloadsPageProps) {
         : 'All reported citizen issues, landmarks, reporter details, and status notes.',
       count: `${data.problems.length} reports`,
       action: () => {
-        downloadProblemsCSV(data.problems);
-        onToast('Problems CSV downloaded', 'success');
+        downloadProblemsCSV(data.problems, !isAuthorizedOfficial);
+        onToast(
+          isAuthorizedOfficial ? 'Problems CSV downloaded' : 'Masked demo problems CSV downloaded',
+          'success'
+        );
       },
     },
     {
@@ -102,6 +207,35 @@ export function DownloadsPage({ lang, data, onToast }: DownloadsPageProps) {
 
   return (
     <div id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <div
+        className={`rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-medium border ${
+          isSandboxOfficial
+            ? 'bg-[#FFF6EC] border-[#F0CFA6] text-[#6B3A10]'
+            : 'bg-[#EFF5EA] border-[#CFE0C7] text-[#1B6B3A]'
+        }`}
+      >
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 shrink-0" />
+          <span>
+            {isSandboxOfficial
+              ? isTe
+                ? 'డెమో సాండ్‌బాక్స్ మోడ్: అన్ని ఎగుమతి బటన్లు పరీక్షించవచ్చు — వ్యక్తిగత ఫోన్/ఆధార్/రేషన్ వివరాలు పూర్తిగా మాస్క్ చేయబడతాయి.'
+                : 'Demo Sandbox Mode: All export buttons are interactive, with citizen phone, Aadhaar, and ration details masked.'
+              : isTe
+                ? 'ధృవీకరించబడిన అధికారుల యాక్సెస్ యాక్టివ్‌గా ఉంది. PIN కోడ్‌లు JSON బ్యాకప్‌లో ఎప్పటికీ చేర్చబడవు.'
+                : 'Verified official export session active. Legacy PIN credentials are always stripped from JSON backups.'}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowPdfReport(true)}
+          className="px-3.5 py-2 rounded-lg bg-[#1B6B3A] hover:bg-[#14532D] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+        >
+          <FileText className="w-3.5 h-3.5" />
+          <span>{isTe ? 'ఒకే క్లిక్ PDF నివేదిక' : 'One-Click Bilingual PDF'}</span>
+        </button>
+      </div>
+
       <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {items.map((item) => (
           <div
@@ -139,15 +273,33 @@ export function DownloadsPage({ lang, data, onToast }: DownloadsPageProps) {
             </h3>
             <p className="text-xs text-white/80 mt-1.5 leading-relaxed">
               {isTe
-                ? 'గ్రామ పంచాయతీ యొక్క అన్ని రికార్డులను ఒకే JSON ఫైల్‌గా భద్రపరుచుకోండి.'
-                : 'Archive the entire portal dataset—ledger, scheme, wards, meetings, notices, and reviews.'}
+                ? 'గ్రామ పంచాయతీ యొక్క అన్ని రికార్డులను ఒకే JSON ఫైల్‌గా భద్రపరుచుకోండి (PIN లు లేకుండా).'
+                : 'Archive the sanitized portal dataset—ledger, scheme, wards, meetings, notices, and reviews (PINs removed).'}
             </p>
           </div>
           <button
             type="button"
             onClick={() => {
-              downloadFullJSON(data);
-              onToast('Full JSON backup downloaded', 'success');
+              if (isSandboxOfficial) {
+                const sanitized: PortalData = {
+                  ...data,
+                  beneficiaries: data.beneficiaries.map((b) => ({
+                    ...b,
+                    phone: '••••••',
+                    rationId: '••••••',
+                    aadhaar4: 'XXXX',
+                  })),
+                  problems: data.problems.map((p) => ({
+                    ...p,
+                    phone: '••••••',
+                  })),
+                };
+                downloadFullJSON(sanitized);
+                onToast('Masked demo JSON backup downloaded', 'success');
+              } else {
+                downloadFullJSON(data);
+                onToast('Full JSON backup downloaded', 'success');
+              }
             }}
             className="w-full flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#D97724] hover:bg-[#B85D12] text-white text-xs font-semibold transition cursor-pointer"
           >
@@ -168,6 +320,16 @@ export function DownloadsPage({ lang, data, onToast }: DownloadsPageProps) {
             : 'All CSV exports include a UTF-8 BOM so Telugu script and ₹ INR values open cleanly in Excel, Google Sheets, and LibreOffice.'}
         </div>
       </section>
+
+      {showPdfReport && (
+        <TransparencyReportModal
+          lang={lang}
+          data={data}
+          financials={financials}
+          complaints={complaints}
+          onClose={() => setShowPdfReport(false)}
+        />
+      )}
     </div>
   );
 }

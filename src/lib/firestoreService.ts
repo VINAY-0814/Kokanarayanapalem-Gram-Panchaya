@@ -24,13 +24,17 @@ import {
   OperationType,
 } from './firebase';
 import {
+  getOfficialWardMember,
+  OFFICIAL_SARPANCH,
+} from '../data/officialRepresentatives';
+import {
   getCategoryLabel,
   getStatusLabel,
   randomWardCoordinates,
   type ComplaintPriority,
   type ComplaintStatus,
 } from './smartData';
-import { dispatchComplaintSmsEvent, dispatchExternalNotifications } from './smartApi';
+import { dispatchComplaintSmsEvent } from './smartApi';
 
 export interface SmartUserProfile {
   uid: string;
@@ -232,12 +236,14 @@ export async function ensureUserProfile(
     };
     await setDoc(ref, profilePayload);
 
-    // Save private email / phone doc isolated in users_private
+    // Save private email / phone doc isolated in users_private with normalized lookup keys
     try {
+      const normalizedEmail = fbUser.email ? fbUser.email.trim().toLowerCase().slice(0, 160) : '';
+      const last10Phone = phoneDigits.length >= 10 ? phoneDigits.slice(-10) : phoneDigits;
       await setDoc(doc(db, 'users_private', fbUser.uid), {
         uid: fbUser.uid,
-        ...(fbUser.email ? { email: fbUser.email.slice(0, 160) } : {}),
-        ...(fbUser.phoneNumber ? { phone: fbUser.phoneNumber.slice(0, 20) } : {}),
+        ...(fbUser.email ? { email: fbUser.email.slice(0, 160), emailLower: normalizedEmail } : {}),
+        ...(fbUser.phoneNumber ? { phone: fbUser.phoneNumber.slice(0, 20), phoneDigits: last10Phone } : {}),
         updatedAt: serverTimestamp(),
       });
     } catch {
@@ -336,8 +342,11 @@ export async function submitRoutedComplaint(params: {
   channelResults?: Record<string, { status: string; detail?: string }>;
 }> {
   const complaintId = `KNP-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 899999)}`;
+  const officialMember = getOfficialWardMember(params.ward);
   const wardInfo = params.wardList.find((w) => w.id === params.ward);
-  const wardMemberName = wardInfo ? `${wardInfo.memberTe} (${wardInfo.member})` : `Ward ${params.ward} Member`;
+  const memberEn = officialMember?.fullName || wardInfo?.member || `Ward ${params.ward} Member`;
+  const memberTe = officialMember?.fullNameTe || wardInfo?.memberTe || `వార్డు ${params.ward} సభ్యులు`;
+  const wardMemberName = `${memberEn} (${memberTe})`;
   const { mapX, mapY } = randomWardCoordinates(params.ward);
   const dateLabel = new Date().toISOString().slice(0, 10);
 
@@ -392,8 +401,8 @@ export async function submitRoutedComplaint(params: {
   // Initial status history entry
   batch.set(doc(db, 'complaints', complaintId, 'history', makeId('HIS')), {
     status: 'Submitted',
-    noteTe: `వార్డు ${params.ward} సభ్యుడు మరియు సర్పంచ్‌కు స్వయంచాలకంగా పంపబడింది.`,
-    noteEn: `Automatically routed to Ward ${params.ward} Member and Sarpanch.`,
+    noteTe: `వార్డు ${params.ward} సభ్యులు ${memberTe} మరియు సర్పంచ్ ${OFFICIAL_SARPANCH.fullNameTe} కు స్వయంచాలకంగా పంపబడింది.`,
+    noteEn: `Automatically routed to ${memberEn} (Ward ${params.ward} Member) and Sarpanch ${OFFICIAL_SARPANCH.fullName}.`,
     actorUid: params.user.uid,
     actorName: params.isAnonymous ? 'Anonymous' : params.user.displayName,
     actorRole: params.user.role,
@@ -410,17 +419,17 @@ export async function submitRoutedComplaint(params: {
     recipientRole: 'ward_member',
     recipientWard: params.ward,
     complaintId,
-    titleTe: `వార్డు ${params.ward} లో కొత్త ఫిర్యాదు (${complaintId})`,
-    titleEn: `New Complaint in Ward ${params.ward} (${complaintId})`,
+    titleTe: `${memberTe} — వార్డు ${params.ward} కొత్త ఫిర్యాదు (${complaintId})`,
+    titleEn: `${memberEn} — New Ward ${params.ward} Complaint (${complaintId})`,
     bodyTe: `మీ వార్డులో కొత్త ${catTe} ఫిర్యాదు నమోదైంది. దయచేసి పరిశీలించండి.`,
-    bodyEn: `A new ${catEn} complaint has been registered in your ward. Please review it.`,
+    bodyEn: `A new ${catEn} complaint in Ward ${params.ward} has been assigned to you (${memberEn}). Please review it.`,
     priority: params.priority,
     read: false,
     createdByUid: params.user.uid,
     createdAt: serverTimestamp(),
   });
 
-  // Notification 2: Sarpanch (simultaneous alert)
+  // Notification 2: Sarpanch (simultaneous alert for every ward)
   batch.set(doc(db, 'notifications', makeId('NTF')), {
     recipientUid: 'role_sarpanch',
     recipientRole: 'sarpanch',
@@ -428,14 +437,14 @@ export async function submitRoutedComplaint(params: {
     complaintId,
     titleTe:
       params.priority === 'Emergency'
-        ? `🚨 అత్యవసర ఫిర్యాదు - వార్డు ${params.ward}`
-        : `కొత్త ఫిర్యాదు - వార్డు ${params.ward}`,
+        ? `🚨 అత్యవసర ఫిర్యాదు - వార్డు ${params.ward} (${OFFICIAL_SARPANCH.fullNameTe})`
+        : `కొత్త ఫిర్యాదు - వార్డు ${params.ward} (${OFFICIAL_SARPANCH.fullNameTe})`,
     titleEn:
       params.priority === 'Emergency'
         ? `🚨 Emergency Complaint - Ward ${params.ward}`
         : `New Complaint - Ward ${params.ward}`,
-    bodyTe: `${catTe} ఫిర్యాదు (${complaintId}) వార్డు ${params.ward} సభ్యుడికి కేటాయించబడింది.`,
-    bodyEn: `${catEn} complaint (${complaintId}) assigned to Ward ${params.ward} Member.`,
+    bodyTe: `${catTe} ఫిర్యాదు (${complaintId}) వార్డు ${params.ward} సభ్యులు ${memberTe} కు కేటాయించబడింది.`,
+    bodyEn: `${catEn} complaint (${complaintId}) routed to ${memberEn} (Ward ${params.ward} Member) and Sarpanch ${OFFICIAL_SARPANCH.fullName}.`,
     priority: params.priority,
     read: false,
     createdByUid: params.user.uid,
@@ -450,8 +459,8 @@ export async function submitRoutedComplaint(params: {
     complaintId,
     titleTe: `మీ ఫిర్యాదు నమోదైంది: ${complaintId}`,
     titleEn: `Complaint Registered: ${complaintId}`,
-    bodyTe: `మీ ${catTe} ఫిర్యాదు వార్డు ${params.ward} సభ్యునికి మరియు సర్పంచ్‌కు పంపబడింది.`,
-    bodyEn: `Your ${catEn} complaint has been routed to Ward ${params.ward} Member and the Sarpanch.`,
+    bodyTe: `మీ ${catTe} ఫిర్యాదు వార్డు ${params.ward} సభ్యులు ${memberTe} మరియు సర్పంచ్ ${OFFICIAL_SARPANCH.fullNameTe} కు పంపబడింది.`,
+    bodyEn: `Your ${catEn} complaint has been routed to ${memberEn} (Ward ${params.ward} Member) and Sarpanch ${OFFICIAL_SARPANCH.fullName}.`,
     priority: params.priority,
     read: false,
     createdByUid: params.user.uid,
@@ -495,20 +504,6 @@ export async function submitRoutedComplaint(params: {
     }
   } catch {
     // ignore backend SMS dispatch failure; complaint is safely persisted
-  }
-
-  // Optional external citizen receipt dispatch (honest status, never blocks Firestore commit)
-  try {
-    const ext = await dispatchExternalNotifications({
-      phone: params.isAnonymous ? undefined : params.phone,
-      messageTe: `మీ ఫిర్యాదు (${complaintId}) నమోదైంది. వార్డు ${params.ward} సభ్యుడు మరియు సర్పంచ్ పరిశీలిస్తున్నారు.`,
-      messageEn: `Your complaint (${complaintId}) is registered and routed to Ward ${params.ward} Member and Sarpanch.`,
-      lang: params.originalLang,
-      subject: `Complaint ${complaintId} - Kokanarayanapalem`,
-    });
-    channelResults = { ...(channelResults || {}), ...ext.results };
-  } catch {
-    // ignore external channel failure
   }
 
   return { complaintId, channelResults };

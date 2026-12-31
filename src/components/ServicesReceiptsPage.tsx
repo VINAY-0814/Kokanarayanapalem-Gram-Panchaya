@@ -4,12 +4,15 @@ import {
   Clock,
   FileText,
   Home,
+  Link2,
+  Lock,
   Plus,
   Printer,
   QrCode,
   Receipt,
   Search,
   Settings2,
+  Share2,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import type {
@@ -19,30 +22,42 @@ import type {
   Lang,
   PaymentMode,
   SessionRole,
+  TabId,
+  TaxClaim,
   TaxReceiptRecord,
   TaxStatus,
   TaxType,
   Ward,
 } from '../types/portal';
+import type { SmartUserProfile } from '../lib/firestoreService';
+import {
+  createCertificateRequestInFirestore,
+  createTaxClaimInFirestore,
+  createTaxReceiptInFirestore,
+  linkTaxReceiptOwnerInFirestore,
+  logTaxPaymentInFirestore,
+  lookupCitizenByContact,
+  reviewTaxClaimInFirestore,
+  saveOfficialUpiConfig,
+  subscribeCertificateRequests,
+  subscribeOfficialUpiConfig,
+  subscribeTaxClaims,
+  subscribeTaxReceipts,
+  updateCertificateStatusInFirestore,
+  type OfficialUpiConfig,
+} from '../lib/servicesStore';
 import { fmtINR, getWardColor } from '../utils/portalHelpers';
 import { Modal } from './Modal';
+import { ReadAloudButton } from './ReadAloudButton';
 
 interface ServicesReceiptsPageProps {
   lang: Lang;
   wards: Ward[];
   role: SessionRole;
+  smartUser: SmartUserProfile | null;
   sessionVerified: boolean;
-  isDemoSandbox?: boolean;
+  onSwitchTab: (tab: TabId) => void;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
-}
-
-const CERT_CACHE_KEY = 'knp_certificate_requests_cache_v1';
-const TAX_CACHE_KEY = 'knp_tax_receipts_cache_v1';
-const UPI_CONFIG_KEY = 'knp_official_upi_config_v1';
-
-interface OfficialUpiConfig {
-  upiId: string;
-  payeeName: string;
 }
 
 const CERT_TYPES: Array<{ key: CertificateType; te: string; en: string; fee: number }> = [
@@ -60,110 +75,10 @@ const CERT_STATUS_STEPS: CertificateStatus[] = [
   'Issued',
 ];
 
-const INITIAL_CERT_SAMPLES: CertificateRequest[] = [
-  {
-    id: 'CERT-2026-001',
-    type: 'Residence',
-    applicantName: 'K. Venkateswara Rao',
-    applicantNameTe: 'కె. వెంకటేశ్వర రావు',
-    ward: 2,
-    houseId: 'H-2-••4',
-    phoneMasked: '••••••4120',
-    purpose: 'College admission verification',
-    feeAmount: 35,
-    feeReceiptRef: 'CASH-2026-114',
-    status: 'Ready for Pickup',
-    officialNote: 'Verified by Ward 2 member. Collect signed copy at Panchayat office.',
-    reviewedBy: 'Panchayat Secretary',
-    submittedAt: '2026-12-18',
-    updatedAt: '2026-12-22',
-  },
-  {
-    id: 'CERT-2026-002',
-    type: 'Birth',
-    applicantName: 'P. Lakshmi Devi',
-    applicantNameTe: 'పి. లక్ష్మీ దేవి',
-    ward: 4,
-    houseId: 'H-4-••8',
-    phoneMasked: '••••••7803',
-    purpose: 'Anganwadi & school enrollment',
-    feeAmount: 20,
-    status: 'Under Review',
-    officialNote: 'Hospital register check in progress.',
-    submittedAt: '2026-12-24',
-    updatedAt: '2026-12-26',
-  },
-];
-
-const INITIAL_TAX_SAMPLES: TaxReceiptRecord[] = [
-  {
-    id: 'TAX-2026-101',
-    houseId: 'H-1-012',
-    ownerName: 'M. Subba Rao',
-    ownerNameTe: 'ఎం. సుబ్బా రావు',
-    ward: 1,
-    taxType: 'House Tax',
-    assessmentYear: '2026-27',
-    amount: 450,
-    status: 'Paid',
-    paymentMode: 'Cash',
-    receiptRef: 'GP-RC-2026-084',
-    paidDate: '2026-11-12',
-    recordedBy: 'Panchayat Secretary',
-  },
-  {
-    id: 'TAX-2026-102',
-    houseId: 'H-1-012',
-    ownerName: 'M. Subba Rao',
-    ownerNameTe: 'ఎం. సుబ్బా రావు',
-    ward: 1,
-    taxType: 'Water Tax',
-    assessmentYear: '2026-27',
-    amount: 240,
-    status: 'Pending',
-  },
-  {
-    id: 'TAX-2026-103',
-    houseId: 'H-3-045',
-    ownerName: 'S. Padmavathi',
-    ownerNameTe: 'ఎస్. పద్మావతి',
-    ward: 3,
-    taxType: 'House Tax',
-    assessmentYear: '2026-27',
-    amount: 500,
-    status: 'Paid',
-    paymentMode: 'UPI Ref',
-    receiptRef: 'UPI-634912084512',
-    paidDate: '2026-12-03',
-    recordedBy: 'Panchayat Secretary',
-  },
-  {
-    id: 'TAX-2026-104',
-    houseId: 'H-5-019',
-    ownerName: 'G. Narasimha',
-    ownerNameTe: 'జి. నరసింహ',
-    ward: 5,
-    taxType: 'Water Tax',
-    assessmentYear: '2026-27',
-    amount: 240,
-    status: 'Pending',
-  },
-];
-
 function maskPhone(raw: string): string {
   const digits = raw.replace(/\D/g, '');
   if (digits.length < 4) return '••••';
   return `••••••${digits.slice(-4)}`;
-}
-
-function loadCached<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw) return JSON.parse(raw) as T;
-  } catch {
-    // ignore storage errors
-  }
-  return fallback;
 }
 
 function certTypeLabel(type: CertificateType, isTe: boolean): string {
@@ -199,49 +114,39 @@ export function ServicesReceiptsPage({
   wards,
   role,
   sessionVerified,
-  isDemoSandbox = false,
+  smartUser,
+  onSwitchTab,
   onToast,
 }: ServicesReceiptsPageProps) {
   const isTe = lang === 'te';
   const [subTab, setSubTab] = useState<'certificates' | 'taxes'>('certificates');
 
-  const canManage = (sessionVerified || isDemoSandbox) && (role.type === 'sarpanch' || role.type === 'ward');
-  const isSarpanchManager = (sessionVerified || isDemoSandbox) && role.type === 'sarpanch';
-
-  // Local offline cache state
-  const [certs, setCerts] = useState<CertificateRequest[]>(() =>
-    loadCached(CERT_CACHE_KEY, INITIAL_CERT_SAMPLES)
+  const isOfficial = Boolean(
+    smartUser && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role)
   );
-  const [taxes, setTaxes] = useState<TaxReceiptRecord[]>(() =>
-    loadCached(TAX_CACHE_KEY, INITIAL_TAX_SAMPLES)
-  );
-  const [upiConfig, setUpiConfig] = useState<OfficialUpiConfig>(() =>
-    loadCached(UPI_CONFIG_KEY, { upiId: '', payeeName: '' })
+  const canManage = isOfficial || Boolean(smartUser?.role === 'ward_member');
+  const isSarpanchManager = Boolean(
+    smartUser && ['admin', 'sarpanch'].includes(smartUser.role)
   );
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(CERT_CACHE_KEY, JSON.stringify(certs));
-    } catch {
-      // ignore quota
-    }
-  }, [certs]);
+  // Live owner-only Firestore state (localStorage used purely as offline read cache inside servicesStore)
+  const [certs, setCerts] = useState<CertificateRequest[]>([]);
+  const [taxes, setTaxes] = useState<TaxReceiptRecord[]>([]);
+  const [claims, setClaims] = useState<TaxClaim[]>([]);
+  const [upiConfig, setUpiConfig] = useState<OfficialUpiConfig>({ upiId: '', payeeName: '' });
 
   useEffect(() => {
-    try {
-      localStorage.setItem(TAX_CACHE_KEY, JSON.stringify(taxes));
-    } catch {
-      // ignore quota
-    }
-  }, [taxes]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(UPI_CONFIG_KEY, JSON.stringify(upiConfig));
-    } catch {
-      // ignore quota
-    }
-  }, [upiConfig]);
+    const unsubCerts = subscribeCertificateRequests(smartUser, setCerts);
+    const unsubTaxes = subscribeTaxReceipts(smartUser, setTaxes);
+    const unsubClaims = subscribeTaxClaims(smartUser, setClaims);
+    const unsubUpi = subscribeOfficialUpiConfig(setUpiConfig);
+    return () => {
+      unsubCerts();
+      unsubTaxes();
+      unsubClaims();
+      unsubUpi();
+    };
+  }, [smartUser]);
 
   // Certificate filters & modals
   const [certQuery, setCertQuery] = useState('');
@@ -279,6 +184,27 @@ export function ServicesReceiptsPage({
   const [tType, setTType] = useState<TaxType>('House Tax');
   const [tYear, setTYear] = useState('2026-27');
   const [tAmount, setTAmount] = useState('');
+  const [tCitizenContact, setTCitizenContact] = useState('');
+  const [tLinkedMatch, setTLinkedMatch] = useState<{ uid: string; label: string; matchedBy: 'email' | 'phone' } | null>(null);
+  const [tLookupBusy, setTLookupBusy] = useState(false);
+  const [tLookupMsg, setTLookupMsg] = useState('');
+
+  // Link existing tax bill to a citizen account
+  const [linkTax, setLinkTax] = useState<TaxReceiptRecord | null>(null);
+  const [linkContact, setLinkContact] = useState('');
+  const [linkBusy, setLinkBusy] = useState(false);
+
+  // House ID self-claim state (citizen submits, official approves/rejects)
+  const [showClaimModal, setShowClaimModal] = useState(false);
+  const [clHouseId, setClHouseId] = useState('');
+  const [clWard, setClWard] = useState(role.ward ? String(role.ward) : '1');
+  const [clOwnerName, setClOwnerName] = useState('');
+  const [clPhone, setClPhone] = useState('');
+  const [clNote, setClNote] = useState('');
+  const [clBusy, setClBusy] = useState(false);
+  const [reviewClaim, setReviewClaim] = useState<TaxClaim | null>(null);
+  const [reviewClaimNote, setReviewClaimNote] = useState('');
+  const [reviewClaimBusy, setReviewClaimBusy] = useState(false);
 
   // Record offline payment form
   const [pMode, setPMode] = useState<PaymentMode>('Cash');
@@ -332,91 +258,173 @@ export function ServicesReceiptsPage({
     return { total, paid, pending, paidCount };
   }, [taxes]);
 
-  const handleApplyCert = (e: FormEvent) => {
+  const handleApplyCert = async (e: FormEvent) => {
     e.preventDefault();
+    if (!smartUser) {
+      onToast(
+        isTe ? 'దరఖాస్తు చేయడానికి ముందుగా సైన్ ఇన్ చేయండి.' : 'Please sign in first to submit a request.',
+        'info'
+      );
+      onSwitchTab('login-public');
+      return;
+    }
     if (!cName.trim() || !cHouseId.trim() || !cPurpose.trim()) return;
     const typeMeta = CERT_TYPES.find((x) => x.key === cType);
-    const nextNum = String(certs.length + 1).padStart(3, '0');
-    const nowDate = new Date().toISOString().slice(0, 10);
-    const newReq: CertificateRequest = {
-      id: `CERT-2026-${nextNum}`,
-      type: cType,
-      applicantName: cName.trim().slice(0, 120),
-      ward: Math.min(8, Math.max(1, Number(cWard) || 1)),
-      houseId: cHouseId.trim().toUpperCase().slice(0, 32),
-      phoneMasked: maskPhone(cPhone),
-      purpose: cPurpose.trim().slice(0, 240),
-      feeAmount: typeMeta?.fee ?? 25,
-      status: 'Submitted',
-      submittedAt: nowDate,
-      updatedAt: nowDate,
-    };
-    setCerts((prev) => [newReq, ...prev]);
-    setShowCertApply(false);
-    setCName('');
-    setCHouseId('');
-    setCPhone('');
-    setCPurpose('');
-    setPrintCert(newReq);
-    onToast(
-      isTe
-        ? `ధృవీకరణ పత్ర దరఖాస్తు నమోదైంది! ID: ${newReq.id}`
-        : `Certificate request submitted! Tracking ID: ${newReq.id}`,
-      'success'
-    );
+    try {
+      const created = await createCertificateRequestInFirestore(
+        {
+          type: cType,
+          applicantName: cName.trim().slice(0, 120),
+          ward: Math.min(8, Math.max(1, Number(cWard) || 1)),
+          houseId: cHouseId.trim().toUpperCase().slice(0, 32),
+          phoneMasked: maskPhone(cPhone),
+          purpose: cPurpose.trim().slice(0, 240),
+          feeAmount: typeMeta?.fee ?? 25,
+        },
+        smartUser
+      );
+      setShowCertApply(false);
+      setCName('');
+      setCHouseId('');
+      setCPhone('');
+      setCPurpose('');
+      setPrintCert(created);
+      onToast(
+        isTe
+          ? `ధృవీకరణ పత్ర దరఖాస్తు Firestore లో నమోదైంది! ID: ${created.id}`
+          : `Certificate request submitted! Tracking ID: ${created.id}`,
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to submit request.', 'error');
+    }
   };
 
-  const handleSaveCertReview = (e: FormEvent) => {
+  const handleSaveCertReview = async (e: FormEvent) => {
     e.preventDefault();
-    if (!reviewCert) return;
-    const nowDate = new Date().toISOString().slice(0, 10);
-    setCerts((prev) =>
-      prev.map((c) =>
-        c.id === reviewCert.id
-          ? {
-              ...c,
-              status: rcStatus,
-              feeReceiptRef: rcFeeRef.trim().slice(0, 64) || c.feeReceiptRef,
-              officialNote: rcNote.trim().slice(0, 300) || c.officialNote,
-              reviewedBy: role.name || 'Gram Panchayat Office',
-              updatedAt: nowDate,
-            }
-          : c
-      )
-    );
-    setReviewCert(null);
-    onToast(
-      isTe ? `${reviewCert.id} స్థితి అప్‌డేట్ చేయబడింది!` : `${reviewCert.id} status updated!`,
-      'success'
-    );
+    if (!reviewCert || !smartUser) return;
+    try {
+      await updateCertificateStatusInFirestore(
+        reviewCert,
+        rcStatus,
+        rcFeeRef,
+        rcNote,
+        smartUser
+      );
+      setReviewCert(null);
+      onToast(
+        isTe
+          ? `${reviewCert.id} స్థితి అప్‌డేట్ చేయబడింది & దరఖాస్తుదారుకు అలర్ట్ పంపబడింది!`
+          : `${reviewCert.id} updated & applicant notified!`,
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to update status.', 'error');
+    }
   };
 
-  const handleAddTaxRecord = (e: FormEvent) => {
+  const handleLookupCitizenForTax = async () => {
+    const queryStr = tCitizenContact.trim();
+    if (!queryStr) {
+      setTLinkedMatch(null);
+      setTLookupMsg('');
+      return;
+    }
+    setTLookupBusy(true);
+    setTLookupMsg('');
+    try {
+      const hit = await lookupCitizenByContact(queryStr);
+      if (hit) {
+        setTLinkedMatch(hit);
+        setTLookupMsg(
+          isTe
+            ? `ఖాతా కనుగొనబడింది (${hit.label}). ఈ బిల్లు పౌరుడికి కనిపిస్తుంది.`
+            : `Linked to verified citizen (${hit.label}).`
+        );
+      } else {
+        setTLinkedMatch(null);
+        setTLookupMsg(
+          isTe
+            ? 'ఈ ఫోన్/ఇమెయిల్‌తో ధృవీకరించిన ఖాతా ఇంకా లేదు. తర్వాత లింక్ చేయవచ్చు.'
+            : 'No verified citizen account found yet. You can link it later.'
+        );
+      }
+    } finally {
+      setTLookupBusy(false);
+    }
+  };
+
+  const handleAddTaxRecord = async (e: FormEvent) => {
     e.preventDefault();
     const amt = Number(tAmount);
     if (!tHouseId.trim() || !tOwner.trim() || !amt || amt <= 0) return;
-    const nextId = `TAX-2026-${String(taxes.length + 101)}`;
-    const record: TaxReceiptRecord = {
-      id: nextId,
-      houseId: tHouseId.trim().toUpperCase().slice(0, 32),
-      ownerName: tOwner.trim().slice(0, 120),
-      ward: Math.min(8, Math.max(1, Number(tWard) || 1)),
-      taxType: tType,
-      assessmentYear: tYear.trim().slice(0, 16) || '2026-27',
-      amount: Math.round(amt),
-      status: 'Pending',
-    };
-    setTaxes((prev) => [record, ...prev]);
-    setShowAddTax(false);
-    setTHouseId('');
-    setTOwner('');
-    setTAmount('');
-    onToast(isTe ? `${nextId} పన్ను బిల్లు జోడించబడింది.` : `Tax record ${nextId} added.`, 'success');
+    try {
+      let resolvedUid = tLinkedMatch?.uid;
+      if (!resolvedUid && tCitizenContact.trim()) {
+        const hit = await lookupCitizenByContact(tCitizenContact.trim());
+        resolvedUid = hit?.uid;
+      }
+      const record = await createTaxReceiptInFirestore({
+        houseId: tHouseId.trim().toUpperCase().slice(0, 32),
+        ownerName: tOwner.trim().slice(0, 120),
+        ...(resolvedUid ? { ownerUid: resolvedUid } : {}),
+        ward: Math.min(8, Math.max(1, Number(tWard) || 1)),
+        taxType: tType,
+        assessmentYear: tYear.trim().slice(0, 16) || '2026-27',
+        amount: Math.round(amt),
+      });
+      setShowAddTax(false);
+      setTHouseId('');
+      setTOwner('');
+      setTAmount('');
+      setTCitizenContact('');
+      setTLinkedMatch(null);
+      setTLookupMsg('');
+      onToast(
+        isTe
+          ? `${record.id} పన్ను బిల్లు జోడించబడింది${resolvedUid ? ' & పౌరుడి ఖాతాకు లింక్ చేయబడింది!' : '.'}`
+          : `Tax record ${record.id} added${resolvedUid ? ' & linked to citizen account!' : '.'}`,
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to add tax record.', 'error');
+    }
   };
 
-  const handleRecordOfflinePayment = (e: FormEvent) => {
+  const handleLinkExistingTax = async (e: FormEvent) => {
     e.preventDefault();
-    if (!payTax) return;
+    if (!linkTax || !linkContact.trim()) return;
+    setLinkBusy(true);
+    try {
+      const hit = await lookupCitizenByContact(linkContact.trim());
+      if (!hit) {
+        onToast(
+          isTe
+            ? 'ఈ ఫోన్ నంబర్ లేదా ఇమెయిల్‌తో ధృవీకరించిన పౌర ఖాతా కనుగొనబడలేదు.'
+            : 'No verified citizen account found for that phone or email.',
+          'error'
+        );
+        return;
+      }
+      await linkTaxReceiptOwnerInFirestore(linkTax.id, hit.uid);
+      setLinkTax(null);
+      setLinkContact('');
+      onToast(
+        isTe
+          ? `${linkTax.houseId} పన్ను రసీదు పౌర ఖాతాకు (${hit.label}) లింక్ చేయబడింది!`
+          : `Linked ${linkTax.houseId} to citizen account (${hit.label})!`,
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to link account.', 'error');
+    } finally {
+      setLinkBusy(false);
+    }
+  };
+
+  const handleRecordOfflinePayment = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!payTax || !smartUser) return;
     if (!pRef.trim()) {
       onToast(
         isTe
@@ -426,28 +434,25 @@ export function ServicesReceiptsPage({
       );
       return;
     }
-    const updated: TaxReceiptRecord = {
-      ...payTax,
-      status: 'Paid',
-      paymentMode: pMode,
-      receiptRef: pRef.trim().toUpperCase().slice(0, 64),
-      paidDate: pDate || new Date().toISOString().slice(0, 10),
-      recordedBy: role.name || 'Panchayat Secretary',
-    };
-    setTaxes((prev) => prev.map((tx) => (tx.id === payTax.id ? updated : tx)));
-    setPayTax(null);
-    setPRef('');
-    setPrintTax(updated);
-    onToast(
-      isTe
-        ? `${updated.houseId} చెల్లింపు నమోదు అయింది (${updated.receiptRef}).`
-        : `Offline payment recorded for ${updated.houseId} (${updated.receiptRef}).`,
-      'success'
-    );
+    try {
+      const updated = await logTaxPaymentInFirestore(payTax, pMode, pRef, pDate, smartUser);
+      setPayTax(null);
+      setPRef('');
+      setPrintTax(updated);
+      onToast(
+        isTe
+          ? `${updated.houseId} చెల్లింపు నమోదు అయింది (${updated.receiptRef}).`
+          : `Offline payment recorded for ${updated.houseId} (${updated.receiptRef}).`,
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to record receipt.', 'error');
+    }
   };
 
-  const handleSaveUpiConfig = (e: FormEvent) => {
+  const handleSaveUpiConfig = async (e: FormEvent) => {
     e.preventDefault();
+    if (!smartUser) return;
     const cleanId = draftUpiId.trim();
     if (cleanId && !isValidUpiId(cleanId)) {
       onToast(
@@ -458,21 +463,111 @@ export function ServicesReceiptsPage({
       );
       return;
     }
-    setUpiConfig({
-      upiId: cleanId,
-      payeeName: draftPayee.trim().slice(0, 80) || 'Kokanarayanapalem Gram Panchayat',
-    });
-    setShowUpiSetup(false);
-    onToast(
-      cleanId
-        ? isTe
-          ? 'అధికారిక మాన్యువల్ UPI QR సేవ్ చేయబడింది.'
-          : 'Official manual UPI QR saved locally.'
-        : isTe
-          ? 'UPI QR డిస్ప్లే ఆఫ్ చేయబడింది.'
-          : 'Manual UPI QR cleared.',
-      'success'
-    );
+    try {
+      await saveOfficialUpiConfig(cleanId, draftPayee, smartUser);
+      setShowUpiSetup(false);
+      onToast(
+        cleanId
+          ? isTe
+            ? 'అధికారిక మాన్యువల్ UPI QR Firestore లో సేవ్ చేయబడింది.'
+            : 'Official manual UPI QR saved.'
+          : isTe
+            ? 'UPI QR డిస్ప్లే ఆఫ్ చేయబడింది.'
+            : 'Manual UPI QR cleared.',
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to save UPI QR.', 'error');
+    }
+  };
+
+  const handleSubmitHouseClaim = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!smartUser) {
+      onToast(isTe ? 'ముందుగా సైన్ ఇన్ చేయండి.' : 'Please sign in first.', 'info');
+      onSwitchTab('login-public');
+      return;
+    }
+    if (!clHouseId.trim() || !clOwnerName.trim()) return;
+    setClBusy(true);
+    try {
+      const created = await createTaxClaimInFirestore(
+        {
+          houseId: clHouseId.trim().toUpperCase(),
+          ward: Math.min(8, Math.max(1, Number(clWard) || 1)),
+          ownerNameOnBill: clOwnerName.trim(),
+          phoneMasked: maskPhone(clPhone),
+          note: clNote.trim(),
+        },
+        smartUser
+      );
+      setShowClaimModal(false);
+      setClHouseId('');
+      setClOwnerName('');
+      setClPhone('');
+      setClNote('');
+      onToast(
+        isTe
+          ? `ఇంటి ID ${created.houseId} క్లెయిమ్ నమోదైంది. పంచాయతీ ఆమోదం తర్వాత రసీదులు కనిపిస్తాయి.`
+          : `Claim ${created.id} submitted! Once verified, matching bills will link to your account.`,
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to submit claim.', 'error');
+    } finally {
+      setClBusy(false);
+    }
+  };
+
+  const handleReviewHouseClaim = async (decision: 'Approved' | 'Rejected') => {
+    if (!reviewClaim || !smartUser) return;
+    setReviewClaimBusy(true);
+    try {
+      const res = await reviewTaxClaimInFirestore(reviewClaim, decision, reviewClaimNote, smartUser);
+      setReviewClaim(null);
+      setReviewClaimNote('');
+      onToast(
+        decision === 'Approved'
+          ? isTe
+            ? `క్లెయిమ్ ఆమోదించబడింది! ${res.matchedCount} పన్ను బిల్లు(లు) లింక్ చేయబడ్డాయి.`
+            : `Claim approved! Linked ${res.matchedCount} tax bill(s) to citizen account.`
+          : isTe
+            ? 'క్లెయిమ్ తిరస్కరించబడింది.'
+            : 'Claim rejected.',
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to update claim.', 'error');
+    } finally {
+      setReviewClaimBusy(false);
+    }
+  };
+
+  const buildCertShareHref = (c: CertificateRequest): string => {
+    const text = isTe
+      ? `*కొకనారాయణపాలెం గ్రామ పంచాయతీ*\nధృవీకరణ పత్ర రసీదు\nID: ${c.id}\nరకం: ${certTypeLabel(c.type, true)}\nపేరు: ${c.applicantName}\nవార్డు: ${c.ward} · ఇల్లు: ${c.houseId}\nస్థితి: ${certStatusLabel(c.status, true)}\nఫీజు: ${fmtINR(c.feeAmount)}${c.feeReceiptRef ? ` (${c.feeReceiptRef})` : ''}`
+      : `*Kokanarayanapalem Gram Panchayat*\nCertificate Request Slip\nID: ${c.id}\nType: ${certTypeLabel(c.type, false)}\nApplicant: ${c.applicantName}\nWard: ${c.ward} · House: ${c.houseId}\nStatus: ${c.status}\nFee: ${fmtINR(c.feeAmount)}${c.feeReceiptRef ? ` (${c.feeReceiptRef})` : ''}`;
+    return `https://wa.me/?text=${encodeURIComponent(text)}`;
+  };
+
+  const buildTaxShareHref = (tx: TaxReceiptRecord): string => {
+    const kindTe = tx.taxType === 'House Tax' ? 'ఇంటి పన్ను' : 'నీటి పన్ను';
+    const text = isTe
+      ? `*కొకనారాయణపాలెం గ్రామ పంచాయతీ*\n${kindTe} రసీదు\nబిల్లు ID: ${tx.id}\nఇంటి ID: ${tx.houseId} (వార్డు ${tx.ward})\nయజమాని: ${tx.ownerNameTe || tx.ownerName}\nసంవత్సరం: ${tx.assessmentYear} · మొత్తం: ${fmtINR(tx.amount)}\nస్థితి: ${tx.status === 'Paid' ? 'చెల్లించబడింది' : 'పెండింగ్'}${tx.receiptRef ? `\nరసీదు Ref: ${tx.paymentMode} ${tx.receiptRef}` : ''}`
+      : `*Kokanarayanapalem Gram Panchayat*\n${tx.taxType} Receipt\nBill ID: ${tx.id}\nHouse ID: ${tx.houseId} (Ward ${tx.ward})\nOwner: ${tx.ownerName}\nYear: ${tx.assessmentYear} · Amount: ${fmtINR(tx.amount)}\nStatus: ${tx.status.toUpperCase()}${tx.receiptRef ? `\nRef: ${tx.paymentMode} ${tx.receiptRef}` : ''}`;
+    return `https://wa.me/?text=${encodeURIComponent(text)}`;
+  };
+
+  const buildCertReadText = (c: CertificateRequest): string =>
+    isTe
+      ? `${certTypeLabel(c.type, true)}. దరఖాస్తు సంఖ్య ${c.id}. దరఖాస్తుదారు ${c.applicantName}, వార్డు ${c.ward}, ఇంటి నంబర్ ${c.houseId}. ప్రస్తుత స్థితి ${certStatusLabel(c.status, true)}. ఫీజు ${c.feeAmount} రూపాయలు.`
+      : `${certTypeLabel(c.type, false)}. Tracking ID ${c.id}. Applicant ${c.applicantName}, Ward ${c.ward}, House ${c.houseId}. Status: ${c.status}. Fee ${c.feeAmount} rupees.`;
+
+  const buildTaxReadText = (tx: TaxReceiptRecord): string => {
+    const kindTe = tx.taxType === 'House Tax' ? 'ఇంటి పన్ను' : 'నీటి పన్ను';
+    return isTe
+      ? `${kindTe} రసీదు. ఇంటి నంబర్ ${tx.houseId}, వార్డు ${tx.ward}. యజమాని ${tx.ownerNameTe || tx.ownerName}. సంవత్సరం ${tx.assessmentYear}. మొత్తం ${tx.amount} రూపాయలు. స్థితి: ${tx.status === 'Paid' ? 'చెల్లించబడింది' : 'పెండింగ్'}.`
+      : `${tx.taxType} receipt. House ${tx.houseId}, Ward ${tx.ward}. Owner ${tx.ownerName}. Year ${tx.assessmentYear}. Amount ${tx.amount} rupees. Status: ${tx.status}.`;
   };
 
   const upiUri = useMemo(() => {
@@ -481,9 +576,14 @@ export function ServicesReceiptsPage({
     return `upi://pay?pa=${encodeURIComponent(upiConfig.upiId)}&pn=${pn}&cu=INR`;
   }, [upiConfig]);
 
+  const pendingClaimsCount = useMemo(
+    () => claims.filter((cl) => cl.status === 'Pending').length,
+    [claims]
+  );
+
   return (
     <div id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-      {/* Notice Banner: Offline Cache & Manual Payment Policy */}
+      {/* Notice Banner: Owner-Only Live Firestore + Offline Receipt Policy */}
       <div className="no-print rounded-2xl bg-[#EFF5EA] border border-[#CFE0C7] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#162E21]">
         <div className="space-y-0.5">
           <div className="font-bold">
@@ -493,16 +593,50 @@ export function ServicesReceiptsPage({
           </div>
           <p className="text-[#3E5549]">
             {isTe
-              ? 'గమనిక: ఆన్‌లైన్ పేమెంట్ గేట్‌వే లేకుండానే ఆఫ్‌లైన్ నగదు / UPI రసీదు నంబర్లు నమోదు చేయబడతాయి. ఈ డేటా మీ బ్రౌజర్‌లో ఆఫ్‌లైన్ క్యాష్‌గా సురక్షితంగా సేవ్ అవుతుంది.'
-              : 'Offline receipt tracking only (no live payment gateway). Requests and tax receipts are cached locally in this browser for offline viewing and printable bilingual slips.'}
+              ? 'గోప్యతా రక్షణ: సైన్ ఇన్ చేసిన తర్వాత పౌరులకు కేవలం వారి స్వంత దరఖాస్తులు & రసీదులు మాత్రమే కనిపిస్తాయి. ఆఫ్‌లైన్ నగదు / UPI రసీదు నంబర్లు నమోదు చేయబడతాయి.'
+              : 'Owner-only privacy: Signed-in citizens see only their own requests and linked tax receipts. Offline cash/UPI reference tracking with printable bilingual slips.'}
           </p>
         </div>
-        {isDemoSandbox && (
-          <span className="px-2.5 py-1 rounded-lg bg-[#FFF6EC] border border-[#F0CFA6] text-[#6B3A10] font-bold shrink-0">
-            {isTe ? 'డెమో సాండ్‌బాక్స్ (లోకల్)' : 'Demo Sandbox Active'}
-          </span>
-        )}
+        <ReadAloudButton
+          lang={lang}
+          text={
+            isTe
+              ? 'ఇది కొకనారాయణపాలెం గ్రామ పంచాయతీ ధృవీకరణ పత్రాలు మరియు ఇంటి, నీటి పన్ను రసీదుల కేంద్రం. మీ దరఖాస్తులు మరియు రసీదులు చూడటానికి దయచేసి సైన్ ఇన్ చేయండి.'
+              : 'Welcome to the Kokanarayanapalem Gram Panchayat Certificates and House and Water Tax Receipts Hub. Sign in to view your private applications and linked tax receipts.'
+          }
+          labelTe="సూచన వినండి"
+          labelEn="Listen"
+        />
       </div>
+
+      {!smartUser && (
+        <div className="no-print rounded-2xl bg-[#FFF6EC] border border-[#F0CFA6] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#FDEFE0] text-[#B85D12] flex items-center justify-center shrink-0">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-[#162E21]">
+                {isTe
+                  ? 'మీ దరఖాస్తులు & పన్ను రసీదుల కోసం సైన్ ఇన్ చేయండి'
+                  : 'Sign In to View Your Private Requests & Tax Receipts'}
+              </h3>
+              <p className="text-xs text-[#6B3A10] mt-0.5">
+                {isTe
+                  ? 'ప్రజల వ్యక్తిగత వివరాలు రక్షించేందుకు సర్టిఫికెట్ దరఖాస్తులు మరియు పన్ను రికార్డులు లాగిన్ అయిన ఖాతా యజమానికి మాత్రమే చూపబడతాయి.'
+                  : 'To protect citizen privacy, certificate requests and house/water tax receipts are strictly private to the logged-in owner and authorized Panchayat officials.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onSwitchTab('login-public')}
+            className="px-4 py-2.5 rounded-xl bg-[#1B6B3A] hover:bg-[#14532D] text-white text-xs font-bold cursor-pointer shrink-0"
+          >
+            {isTe ? 'సైన్ ఇన్ చేయండి' : 'Sign In'}
+          </button>
+        </div>
+      )}
 
       {/* Sub-Tabs */}
       <div className="no-print flex flex-wrap items-center gap-2 border-b border-[#DFE3D5] pb-3">
@@ -691,15 +825,30 @@ export function ServicesReceiptsPage({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    <ReadAloudButton
+                      lang={lang}
+                      text={buildCertReadText(c)}
+                      labelTe="వినండి"
+                      labelEn="Listen"
+                    />
+                    <a
+                      href={buildCertShareHref(c)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1FB658] text-[#0B3B1E] text-xs font-bold transition"
+                    >
+                      <Share2 className="w-3 h-3" />
+                      <span>WhatsApp</span>
+                    </a>
                     <button
                       type="button"
                       onClick={() => setPrintCert(c)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DFE3D5] bg-white hover:border-[#1B6B3A] text-xs font-semibold text-[#162E21] cursor-pointer"
                     >
                       <Printer className="w-3.5 h-3.5" />
-                      <span>{isTe ? 'ద్విభాషా రసీదు ప్రింట్' : 'Printable Receipt'}</span>
+                      <span>{isTe ? 'రసీదు ప్రింట్' : 'Slip'}</span>
                     </button>
-                    {canManage && (
+                    {canManage && (isOfficial || (c.status !== 'Issued' && c.status !== 'Rejected')) && (
                       <button
                         type="button"
                         onClick={() => {
@@ -840,17 +989,127 @@ export function ServicesReceiptsPage({
               </select>
             </div>
 
-            {canManage && (
-              <button
-                type="button"
-                onClick={() => setShowAddTax(true)}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1B6B3A] hover:bg-[#14532D] text-white text-xs font-bold cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{isTe ? 'కొత్త పన్ను బిల్లు' : 'Add Tax Record'}</span>
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {smartUser && !isOfficial && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClWard(smartUser.ward >= 1 && smartUser.ward <= 8 ? String(smartUser.ward) : '1');
+                    setClOwnerName(smartUser.displayName || '');
+                    setShowClaimModal(true);
+                  }}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#1B6B3A] bg-[#EFF5EA] hover:bg-[#DCEBD7] text-[#1B6B3A] text-xs font-bold cursor-pointer"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  <span>{isTe ? 'నా ఇంటి బిల్లు క్లెయిమ్' : 'Claim My House ID'}</span>
+                </button>
+              )}
+              {canManage && (
+                <button
+                  type="button"
+                  onClick={() => setShowAddTax(true)}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1B6B3A] hover:bg-[#14532D] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{isTe ? 'కొత్త పన్ను బిల్లు' : 'Add Tax Record'}</span>
+                </button>
+              )}
+            </div>
           </div>
+
+          {/* House ID Self-Claims Panel (Citizens see own claims; Officials review pending) */}
+          {smartUser && (claims.length > 0 || !isOfficial) && (
+            <div className="no-print bg-white border border-[#DFE3D5] rounded-2xl overflow-hidden">
+              <div className="px-4 py-3 bg-[#FAF9F3] border-b border-[#DFE3D5] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[#162E21]">
+                  <Link2 className="w-4 h-4 text-[#D97724]" />
+                  <span>
+                    {isOfficial
+                      ? isTe
+                        ? `ఇంటి ID క్లెయిమ్ అభ్యర్థనలు (${pendingClaimsCount} పెండింగ్)`
+                        : `House ID Self-Claim Requests (${pendingClaimsCount} pending)`
+                      : isTe
+                        ? `నా ఇంటి ID క్లెయిమ్‌లు (${claims.length})`
+                        : `My House ID Claims (${claims.length})`}
+                  </span>
+                </div>
+                {!isOfficial && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClWard(smartUser.ward >= 1 && smartUser.ward <= 8 ? String(smartUser.ward) : '1');
+                      setClOwnerName(smartUser.displayName || '');
+                      setShowClaimModal(true);
+                    }}
+                    className="text-xs font-bold text-[#1B6B3A] hover:underline cursor-pointer"
+                  >
+                    + {isTe ? 'ఇంటి నంబర్ జోడించండి' : 'Request Link'}
+                  </button>
+                )}
+              </div>
+              {claims.length > 0 ? (
+                <div className="divide-y divide-[#EEF2E8]">
+                  {claims.slice(0, 12).map((cl) => (
+                    <div
+                      key={cl.id}
+                      className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <div className="font-bold text-[#162E21]">
+                          <span className="font-mono text-[#1B6B3A] mr-2">{cl.houseId}</span>
+                          W{cl.ward} · {cl.ownerNameOnBill}
+                        </div>
+                        <div className="text-[11px] text-[#667B70]">
+                          {cl.claimantName} · {cl.phoneMasked} · {cl.createdAt}
+                          {cl.reviewNote ? ` · ${cl.reviewNote}` : ''}
+                          {cl.status === 'Approved' && typeof cl.matchedCount === 'number'
+                            ? isTe
+                              ? ` · ${cl.matchedCount} బిల్లు(లు) లింక్ అయ్యాయి`
+                              : ` · ${cl.matchedCount} bill(s) linked`
+                            : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded border text-[11px] font-bold ${
+                            cl.status === 'Approved'
+                              ? 'bg-[#EFF5EA] text-[#1B6B3A] border-[#CFE0C7]'
+                              : cl.status === 'Rejected'
+                                ? 'bg-red-50 text-red-700 border-red-200'
+                                : 'bg-[#FFF6EC] text-[#9A3412] border-[#F0CFA6]'
+                          }`}
+                        >
+                          {cl.status === 'Approved'
+                            ? isTe ? 'ఆమోదించబడింది' : 'Approved'
+                            : cl.status === 'Rejected'
+                              ? isTe ? 'తిరస్కరించబడింది' : 'Rejected'
+                              : isTe ? 'పెండింగ్' : 'Pending'}
+                        </span>
+                        {isOfficial && cl.status === 'Pending' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReviewClaim(cl);
+                              setReviewClaimNote('');
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-[#D97724] hover:bg-[#B85D12] text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            {isTe ? 'పరిశీలించండి' : 'Review'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="px-4 py-3 text-xs text-[#667B70]">
+                  {isTe
+                    ? 'మీ ఇంటి పన్ను బిల్లు ఇంకా కనిపించకపోతే, "నా ఇంటి బిల్లు క్లెయిమ్" నొక్కి ఇంటి ID మరియు వార్డును సమర్పించండి.'
+                    : 'Don’t see your House or Water tax bill yet? Submit your House ID and Ward to link your household bills after Panchayat verification.'}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Tax Records Table */}
           <div className="bg-white border border-[#DFE3D5] rounded-2xl overflow-hidden">
@@ -922,7 +1181,19 @@ export function ServicesReceiptsPage({
                             <Printer className="w-3 h-3" />
                             <span>{isTe ? 'రసీదు' : 'Slip'}</span>
                           </button>
-                          {canManage && tx.status === 'Pending' && (
+                          {isOfficial && !tx.ownerUid && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLinkTax(tx);
+                                setLinkContact('');
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg border border-[#CFE0C7] bg-[#EFF5EA] hover:bg-[#E2EFE0] text-[#1B6B3A] text-xs font-semibold cursor-pointer"
+                            >
+                              {isTe ? 'ఖాతా లింక్' : 'Link Citizen'}
+                            </button>
+                          )}
+                          {isOfficial && tx.status === 'Pending' && (
                             <button
                               type="button"
                               onClick={() => {
@@ -1055,15 +1326,23 @@ export function ServicesReceiptsPage({
             <option value="Submitted">{certStatusLabel('Submitted', isTe)}</option>
             <option value="Under Review">{certStatusLabel('Under Review', isTe)}</option>
             <option value="Ready for Pickup">{certStatusLabel('Ready for Pickup', isTe)}</option>
-            <option value="Issued">{certStatusLabel('Issued', isTe)}</option>
-            <option value="Rejected">{certStatusLabel('Rejected', isTe)}</option>
+            {isOfficial && <option value="Issued">{certStatusLabel('Issued', isTe)}</option>}
+            {isOfficial && <option value="Rejected">{certStatusLabel('Rejected', isTe)}</option>}
           </select>
-          <input
-            placeholder={isTe ? 'ఆఫ్‌లైన్ ఫీజు రసీదు / UPI Ref నంబర్' : 'Offline Cash / UPI Fee Receipt Ref (optional)'}
-            value={rcFeeRef}
-            onChange={(e) => setRcFeeRef(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]"
-          />
+          {isOfficial ? (
+            <input
+              placeholder={isTe ? 'ఆఫ్‌లైన్ ఫీజు రసీదు / UPI Ref నంబర్' : 'Offline Cash / UPI Fee Receipt Ref (optional)'}
+              value={rcFeeRef}
+              onChange={(e) => setRcFeeRef(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]"
+            />
+          ) : (
+            <div className="rounded-lg bg-[#FFF6EC] border border-[#F0CFA6] px-3 py-2 text-[11px] text-[#6B3A10]">
+              {isTe
+                ? 'తుది జారీ (Issued), తిరస్కరణ (Rejected) మరియు ఫీజు రసీదు నమోదు సర్పంచ్ / కార్యదర్శి / అడ్మిన్ మాత్రమే చేయగలరు.'
+                : 'Final Issuing, Rejection, and Fee Receipt recording are restricted to Sarpanch, Secretary, or Admin.'}
+            </div>
+          )}
           <textarea
             rows={2}
             placeholder={isTe ? 'కార్యాలయ గమనిక...' : 'Official note / pickup instructions...'}
@@ -1158,22 +1437,42 @@ export function ServicesReceiptsPage({
               </div>
             </div>
 
-            <div className="no-print flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPrintCert(null)}
-                className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer"
-              >
-                {isTe ? 'మూసివేయండి' : 'Close'}
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-bold cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>{isTe ? 'ప్రింట్ / PDF సేవ్' : 'Print / Save PDF'}</span>
-              </button>
+            <div className="no-print flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <ReadAloudButton
+                  lang={lang}
+                  size="sm"
+                  text={buildCertReadText(printCert)}
+                  labelTe="వినండి"
+                  labelEn="Listen"
+                />
+                <a
+                  href={buildCertShareHref(printCert)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1FB658] text-[#0B3B1E] text-xs font-bold"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>{isTe ? 'WhatsApp లో షేర్' : 'Share on WhatsApp'}</span>
+                </a>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPrintCert(null)}
+                  className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer"
+                >
+                  {isTe ? 'మూసివేయండి' : 'Close'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{isTe ? 'ప్రింట్ / PDF సేవ్' : 'Print / Save PDF'}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1238,6 +1537,42 @@ export function ServicesReceiptsPage({
               className="px-3 py-2 rounded-lg border border-[#DFE3D5]"
             />
           </div>
+          <div className="rounded-xl bg-[#FAF9F3] border border-[#DFE3D5] p-3 space-y-2">
+            <label className="block text-[11px] font-semibold text-[#455B50]">
+              {isTe
+                ? 'పౌరుడి ఖాతా లింక్ చేయండి (ఫోన్ నంబర్ లేదా ఇమెయిల్)'
+                : 'Link Citizen Account (Phone or Email so villager sees this bill)'}
+            </label>
+            <div className="flex gap-2">
+              <input
+                placeholder={isTe ? 'ఉదా: 9848001122 లేదా name@gmail.com' : 'e.g. 9848001122 or name@gmail.com'}
+                value={tCitizenContact}
+                onChange={(e) => {
+                  setTCitizenContact(e.target.value);
+                  setTLinkedMatch(null);
+                  setTLookupMsg('');
+                }}
+                className="flex-1 px-3 py-2 rounded-lg border border-[#DFE3D5] bg-white text-xs"
+              />
+              <button
+                type="button"
+                disabled={tLookupBusy || !tCitizenContact.trim()}
+                onClick={handleLookupCitizenForTax}
+                className="px-3 py-2 rounded-lg bg-[#EFF5EA] border border-[#CFE0C7] text-[#1B6B3A] text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {tLookupBusy ? '...' : isTe ? 'చెక్ చేయి' : 'Verify'}
+              </button>
+            </div>
+            {tLookupMsg && (
+              <div
+                className={`text-[11px] font-medium ${
+                  tLinkedMatch ? 'text-[#1B6B3A]' : 'text-[#9A3412]'
+                }`}
+              >
+                {tLookupMsg}
+              </div>
+            )}
+          </div>
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -1254,6 +1589,46 @@ export function ServicesReceiptsPage({
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Link Existing Tax Record to Citizen Account Modal */}
+      <Modal
+        open={!!linkTax}
+        onClose={() => setLinkTax(null)}
+        title={linkTax ? `${linkTax.houseId} · ${isTe ? 'పౌర ఖాతా లింక్' : 'Link Citizen Account'}` : ''}
+      >
+        {linkTax && (
+          <form onSubmit={handleLinkExistingTax} className="space-y-3.5 text-xs sm:text-sm">
+            <p className="text-xs text-[#455B50] leading-relaxed">
+              {isTe
+                ? `యజమాని "${linkTax.ownerName}" కోసం ధృవీకరించిన ఫోన్ నంబర్ లేదా ఇమెయిల్ నమోదు చేయండి. లింక్ చేసిన తర్వాత వారికి ఈ పన్ను రసీదు కనిపిస్తుంది.`
+                : `Enter the verified phone number or email for "${linkTax.ownerName}" so they can view and print this bill after signing in.`}
+            </p>
+            <input
+              required
+              placeholder={isTe ? '9848001122 లేదా name@gmail.com' : '9848001122 or name@gmail.com'}
+              value={linkContact}
+              onChange={(e) => setLinkContact(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]"
+            />
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setLinkTax(null)}
+                className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer"
+              >
+                {isTe ? 'రద్దు' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={linkBusy}
+                className="px-4 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                {linkBusy ? '...' : isTe ? 'లింక్ చేయండి' : 'Link Account'}
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       {/* Record Offline Tax Payment Modal */}
@@ -1396,21 +1771,171 @@ export function ServicesReceiptsPage({
               </div>
             </div>
 
-            <div className="no-print flex justify-end gap-2">
+            <div className="no-print flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <ReadAloudButton
+                  lang={lang}
+                  size="sm"
+                  text={buildTaxReadText(printTax)}
+                  labelTe="వినండి"
+                  labelEn="Listen"
+                />
+                <a
+                  href={buildTaxShareHref(printTax)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1FB658] text-[#0B3B1E] text-xs font-bold"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>{isTe ? 'WhatsApp లో షేర్' : 'Share on WhatsApp'}</span>
+                </a>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPrintTax(null)}
+                  className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer"
+                >
+                  {isTe ? 'మూసివేయండి' : 'Close'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{isTe ? 'ప్రింట్ / PDF సేవ్' : 'Print / Save PDF'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Citizen House ID Self-Claim Modal */}
+      <Modal
+        open={showClaimModal}
+        onClose={() => setShowClaimModal(false)}
+        title={isTe ? 'నా ఇంటి పన్ను బిల్లును క్లెయిమ్ చేయండి' : 'Claim My House ID Tax Bills'}
+      >
+        <form onSubmit={handleSubmitHouseClaim} className="space-y-3.5 text-xs sm:text-sm">
+          <p className="text-xs text-[#455B50] leading-relaxed">
+            {isTe
+              ? 'మీ ఇంటి ID మరియు వార్డును నమోదు చేయండి. పంచాయతీ కార్యదర్శి / సర్పంచ్ పరిశీలించి ఆమోదించిన తర్వాత మీ ఇంటి మరియు నీటి పన్ను రసీదులు ఈ ఖాతాలో కనిపిస్తాయి.'
+              : 'Enter the House ID and Ward shown on your Panchayat demand slip. Once verified by an official, matching unlinked tax bills will appear in your account.'}
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            <input
+              required
+              placeholder={isTe ? 'ఇంటి ID (ఉదా: H-2-014) *' : 'House ID (e.g. H-2-014) *'}
+              value={clHouseId}
+              onChange={(e) => setClHouseId(e.target.value)}
+              className="px-3 py-2 rounded-lg border border-[#DFE3D5]"
+            />
+            <select
+              value={clWard}
+              onChange={(e) => setClWard(e.target.value)}
+              className="px-3 py-2 rounded-lg border border-[#DFE3D5]"
+            >
+              {wards.map((w) => (
+                <option key={w.id} value={String(w.id)}>
+                  {isTe ? `వార్డు ${w.id}` : `Ward ${w.id}`}
+                </option>
+              ))}
+            </select>
+          </div>
+          <input
+            required
+            placeholder={isTe ? 'బిల్లుపై ఉన్న యజమాని పేరు *' : 'Owner Name on Tax Bill *'}
+            value={clOwnerName}
+            onChange={(e) => setClOwnerName(e.target.value)}
+            className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]"
+          />
+          <input
+            placeholder={isTe ? 'ఫోన్ నంబర్ (మాస్క్ చేయబడుతుంది)' : 'Contact phone (stored masked)'}
+            value={clPhone}
+            onChange={(e) => setClPhone(e.target.value)}
+            className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]"
+          />
+          <textarea
+            rows={2}
+            placeholder={isTe ? 'గుర్తింపు గమనిక / పాత రసీదు Ref (ఐచ్ఛికం)' : 'Old receipt ref or relationship note (optional)'}
+            value={clNote}
+            onChange={(e) => setClNote(e.target.value)}
+            className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]"
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowClaimModal(false)}
+              className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer"
+            >
+              {isTe ? 'రద్దు' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              disabled={clBusy}
+              className="px-4 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+            >
+              {clBusy ? '...' : isTe ? 'అభ్యర్థన పంపండి' : 'Submit Claim'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Official Review House ID Claim Modal */}
+      <Modal
+        open={!!reviewClaim}
+        onClose={() => setReviewClaim(null)}
+        title={reviewClaim ? `${reviewClaim.houseId} · ${isTe ? 'క్లెయిమ్ పరిశీలన' : 'Review House Claim'}` : ''}
+      >
+        {reviewClaim && (
+          <div className="space-y-3.5 text-xs sm:text-sm">
+            <div className="rounded-xl bg-[#FAF9F3] border border-[#DFE3D5] p-3 space-y-1 text-xs">
+              <div>
+                <strong>{isTe ? 'దరఖాస్తుదారు:' : 'Citizen:'}</strong> {reviewClaim.claimantName} ({reviewClaim.phoneMasked})
+              </div>
+              <div>
+                <strong>{isTe ? 'బిల్లుపై పేరు:' : 'Bill Owner Name:'}</strong> {reviewClaim.ownerNameOnBill}
+              </div>
+              <div>
+                <strong>{isTe ? 'వార్డు & ఇంటి ID:' : 'Ward & House ID:'}</strong> W{reviewClaim.ward} ·{' '}
+                <span className="font-mono font-bold">{reviewClaim.houseId}</span>
+              </div>
+              {reviewClaim.note && (
+                <div>
+                  <strong>{isTe ? 'గమనిక:' : 'Note:'}</strong> {reviewClaim.note}
+                </div>
+              )}
+            </div>
+            <p className="text-[11px] text-[#455B50]">
+              {isTe
+                ? 'ఆమోదిస్తే, ఈ ఇంటి ID మరియు వార్డుకు సరిపోలే లింక్ చేయని అన్ని పన్ను బిల్లులు ఆటోమేటిక్‌గా ఈ పౌర ఖాతాకు లింక్ అవుతాయి.'
+                : 'Approving will automatically link all unlinked tax bills matching this House ID and Ward to this citizen’s account.'}
+            </p>
+            <textarea
+              rows={2}
+              placeholder={isTe ? 'కార్యాలయ గమనిక / తిరస్కరణ కారణం...' : 'Official note or rejection reason...'}
+              value={reviewClaimNote}
+              onChange={(e) => setReviewClaimNote(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]"
+            />
+            <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setPrintTax(null)}
-                className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer"
+                disabled={reviewClaimBusy}
+                onClick={() => void handleReviewHouseClaim('Rejected')}
+                className="px-4 py-2 rounded-lg border border-[#A62B22] text-[#A62B22] text-xs font-bold cursor-pointer disabled:opacity-50"
               >
-                {isTe ? 'మూసివేయండి' : 'Close'}
+                {isTe ? 'తిరస్కరించండి' : 'Reject'}
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-bold cursor-pointer"
+                disabled={reviewClaimBusy}
+                onClick={() => void handleReviewHouseClaim('Approved')}
+                className="px-4 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
-                <Printer className="w-3.5 h-3.5" />
-                <span>{isTe ? 'ప్రింట్ / PDF సేవ్' : 'Print / Save PDF'}</span>
+                {reviewClaimBusy ? '...' : isTe ? 'ఆమోదించి లింక్ చేయండి' : 'Approve & Link Bills'}
               </button>
             </div>
           </div>

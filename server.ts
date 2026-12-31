@@ -61,17 +61,43 @@ const BOOTSTRAPPED_ADMIN_EMAIL = 'vinaypidugu2005@gmail.com';
 interface AuthedRequest extends Request {
   authUid?: string;
   authEmail?: string;
+  authEmailVerified?: boolean;
+  authPhone?: string;
   authToken?: string;
   authRole?: string;
 }
 
-const tokenCache = new Map<string, { uid: string; email?: string; exp: number }>();
+const TOKEN_CACHE_MAX = 2000;
+const tokenCache = new Map<
+  string,
+  { uid: string; email?: string; emailVerified: boolean; phone?: string; exp: number }
+>();
 
-async function verifyFirebaseIdToken(idToken: string): Promise<{ uid: string; email?: string } | null> {
+function pruneTokenCache(now: number): void {
+  if (tokenCache.size < TOKEN_CACHE_MAX) return;
+  for (const [k, v] of tokenCache) {
+    if (v.exp <= now) tokenCache.delete(k);
+  }
+  while (tokenCache.size >= TOKEN_CACHE_MAX) {
+    const oldest = tokenCache.keys().next().value;
+    if (oldest === undefined) break;
+    tokenCache.delete(oldest);
+  }
+}
+
+async function verifyFirebaseIdToken(
+  idToken: string
+): Promise<{ uid: string; email?: string; emailVerified: boolean; phone?: string } | null> {
   if (!idToken || idToken.length < 40) return null;
+  const now = Date.now();
   const cached = tokenCache.get(idToken);
-  if (cached && cached.exp > Date.now()) {
-    return { uid: cached.uid, email: cached.email };
+  if (cached && cached.exp > now) {
+    return {
+      uid: cached.uid,
+      email: cached.email,
+      emailVerified: cached.emailVerified,
+      phone: cached.phone,
+    };
   }
   const apiKey = process.env.FIREBASE_WEB_API_KEY || fbPublicConfig.apiKey;
   if (!apiKey) return null;
@@ -86,15 +112,34 @@ async function verifyFirebaseIdToken(idToken: string): Promise<{ uid: string; em
     );
     if (!r.ok) return null;
     const data = (await r.json()) as {
-      users?: Array<{ localId?: string; email?: string }>;
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        emailVerified?: boolean;
+        phoneNumber?: string;
+        disabled?: boolean;
+      }>;
     };
     const u = data.users?.[0];
-    if (!u?.localId) return null;
-    tokenCache.set(idToken, { uid: u.localId, email: u.email, exp: Date.now() + 5 * 60 * 1000 });
-    return { uid: u.localId, email: u.email };
+    if (!u?.localId || u.disabled) return null;
+    const emailVerified = Boolean(u.emailVerified);
+    const phone = u.phoneNumber || undefined;
+    pruneTokenCache(now);
+    tokenCache.set(idToken, {
+      uid: u.localId,
+      email: u.email,
+      emailVerified,
+      phone,
+      exp: now + 5 * 60 * 1000,
+    });
+    return { uid: u.localId, email: u.email, emailVerified, phone };
   } catch {
     return null;
   }
+}
+
+function isVerifiedIdentity(v: { emailVerified: boolean; phone?: string }): boolean {
+  return v.emailVerified || Boolean(v.phone && v.phone.length >= 8);
 }
 
 async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
@@ -109,8 +154,16 @@ async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: Next
     res.status(401).json({ error: 'Invalid or expired session token. Please sign in again.' });
     return;
   }
+  if (!isVerifiedIdentity(verified)) {
+    res.status(403).json({
+      error: 'Please verify your email address or phone number before using this feature.',
+    });
+    return;
+  }
   req.authUid = verified.uid;
   req.authEmail = verified.email;
+  req.authEmailVerified = verified.emailVerified;
+  req.authPhone = verified.phone;
   req.authToken = token;
   next();
 }
@@ -118,9 +171,14 @@ async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: Next
 async function fetchUserRoleAndWardWithToken(
   uid: string,
   idToken: string,
-  email?: string
+  email?: string,
+  emailVerified = false
 ): Promise<{ role: string; ward: number; displayName?: string }> {
-  if (email && email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+  if (
+    emailVerified &&
+    email &&
+    email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+  ) {
     return { role: 'admin', ward: 0, displayName: email.split('@')[0] };
   }
   const projectId = fbPublicConfig.projectId;
@@ -149,12 +207,27 @@ async function fetchUserRoleAndWardWithToken(
   }
 }
 
-async function fetchUserRoleWithToken(uid: string, idToken: string, email?: string): Promise<string> {
-  const info = await fetchUserRoleAndWardWithToken(uid, idToken, email);
+async function fetchUserRoleWithToken(
+  uid: string,
+  idToken: string,
+  email?: string,
+  emailVerified = false
+): Promise<string> {
+  const info = await fetchUserRoleAndWardWithToken(uid, idToken, email, emailVerified);
   return info.role;
 }
 
-async function verifyComplaintExistsInFirestore(complaintId: string, idToken: string): Promise<{ exists: boolean; ward?: number; priority?: string }> {
+async function verifyComplaintExistsInFirestore(
+  complaintId: string,
+  idToken: string
+): Promise<{
+  exists: boolean;
+  reporterUid?: string;
+  ward?: number;
+  priority?: string;
+  category?: string;
+  status?: string;
+}> {
   const projectId = fbPublicConfig.projectId;
   const dbId = fbPublicConfig.firestoreDatabaseId;
   if (!projectId || !dbId) return { exists: false };
@@ -166,15 +239,21 @@ async function verifyComplaintExistsInFirestore(complaintId: string, idToken: st
     if (!r.ok) return { exists: false };
     const data = (await r.json()) as {
       fields?: {
+        reporterUid?: { stringValue?: string };
         ward?: { integerValue?: string | number };
         priority?: { stringValue?: string };
+        category?: { stringValue?: string };
+        status?: { stringValue?: string };
       };
     };
     const wardVal = Number(data.fields?.ward?.integerValue || 0);
     return {
       exists: true,
+      reporterUid: data.fields?.reporterUid?.stringValue,
       ward: wardVal >= 1 && wardVal <= 8 ? wardVal : undefined,
       priority: data.fields?.priority?.stringValue,
+      category: data.fields?.category?.stringValue,
+      status: data.fields?.status?.stringValue,
     };
   } catch {
     return { exists: false };
@@ -203,7 +282,12 @@ async function requireOfficialRole(req: AuthedRequest, res: Response, next: Next
     res.status(401).json({ error: 'Authentication required.' });
     return;
   }
-  const role = await fetchUserRoleWithToken(req.authUid, req.authToken, req.authEmail);
+  const role = await fetchUserRoleWithToken(
+    req.authUid,
+    req.authToken,
+    req.authEmail,
+    Boolean(req.authEmailVerified)
+  );
   req.authRole = role;
   if (!['admin', 'sarpanch', 'secretary'].includes(role)) {
     res.status(403).json({ error: 'Authorized Gram Panchayat official access required.' });
@@ -216,9 +300,21 @@ app.use(express.urlencoded({ extended: false }));
 
 function createRateLimiter(opts: { windowMs: number; max: number; label: string }) {
   const buckets = new Map<string, number[]>();
+  const MAX_KEYS = 2000;
   return (req: AuthedRequest, res: Response, next: NextFunction): void => {
     const key = req.authUid ? `u:${req.authUid}` : `ip:${req.ip || 'anon'}`;
     const now = Date.now();
+    if (buckets.size >= MAX_KEYS) {
+      for (const [k, tsList] of buckets) {
+        const recent = tsList.filter((ts) => now - ts < opts.windowMs);
+        if (recent.length === 0) buckets.delete(k);
+        else buckets.set(k, recent);
+      }
+      if (buckets.size >= MAX_KEYS) {
+        const oldest = buckets.keys().next().value;
+        if (oldest !== undefined) buckets.delete(oldest);
+      }
+    }
     const list = (buckets.get(key) || []).filter((ts) => now - ts < opts.windowMs);
     if (list.length >= opts.max) {
       res.status(429).json({
@@ -298,7 +394,93 @@ interface MediaMetaRecord {
   kind: 'audio' | 'image' | 'video';
   size: number;
   originalName: string;
+  uploaderUid?: string;
+  visibility?: 'private' | 'public';
   createdAt: string;
+}
+
+const MEDIA_SIGNING_SECRET =
+  process.env.MEDIA_SIGNING_SECRET?.trim() ||
+  process.env.APP_SECRET?.trim() ||
+  crypto.randomBytes(32).toString('hex');
+
+function signMediaUrl(id: string, ttlSec = 86400 * 7): string {
+  const exp = Math.floor(Date.now() / 1000) + ttlSec;
+  const sig = crypto
+    .createHmac('sha256', MEDIA_SIGNING_SECRET)
+    .update(`${id}:${exp}`)
+    .digest('hex')
+    .slice(0, 32);
+  return `/api/media/${id}?exp=${exp}&sig=${sig}`;
+}
+
+function verifyMediaSignature(id: string, expRaw: string, sigRaw: string): boolean {
+  const exp = Number(expRaw);
+  if (!Number.isFinite(exp) || exp <= Math.floor(Date.now() / 1000)) return false;
+  if (!sigRaw || !/^[a-f0-9]{32}$/.test(sigRaw)) return false;
+  const expected = crypto
+    .createHmac('sha256', MEDIA_SIGNING_SECRET)
+    .update(`${id}:${exp}`)
+    .digest('hex')
+    .slice(0, 32);
+  try {
+    return crypto.timingSafeEqual(Buffer.from(sigRaw, 'utf8'), Buffer.from(expected, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+function matchesMediaMagicBytes(buf: Buffer, mime: string): boolean {
+  if (buf.length < 4) return false;
+  if (mime === 'image/jpeg') {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mime === 'image/png') {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+      buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+    );
+  }
+  if (mime === 'image/webp') {
+    return (
+      buf.length >= 12 &&
+      buf.toString('ascii', 0, 4) === 'RIFF' &&
+      buf.toString('ascii', 8, 12) === 'WEBP'
+    );
+  }
+  if (mime === 'audio/wav' || mime === 'audio/wave' || mime === 'audio/x-wav') {
+    return (
+      buf.length >= 12 &&
+      buf.toString('ascii', 0, 4) === 'RIFF' &&
+      buf.toString('ascii', 8, 12) === 'WAVE'
+    );
+  }
+  if (mime === 'audio/webm' || mime === 'video/webm') {
+    return buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+  }
+  if (mime === 'audio/ogg') {
+    return buf.toString('ascii', 0, 4) === 'OggS';
+  }
+  if (mime === 'audio/mpeg' || mime === 'audio/mp3') {
+    return (
+      buf.toString('ascii', 0, 3) === 'ID3' ||
+      (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)
+    );
+  }
+  if (mime === 'audio/aac') {
+    return buf[0] === 0xff && (buf[1] & 0xf0) === 0xf0;
+  }
+  if (
+    mime === 'audio/mp4' ||
+    mime === 'audio/x-m4a' ||
+    mime === 'audio/m4a' ||
+    mime === 'video/mp4' ||
+    mime === 'video/quicktime'
+  ) {
+    return buf.length >= 12 && buf.toString('ascii', 4, 8) === 'ftyp';
+  }
+  return false;
 }
 
 const EXT_BY_MIME: Record<string, string> = {
@@ -486,8 +668,87 @@ app.get('/api/health', (_req: Request, res: Response) => {
   });
 });
 
+app.get('/api/system/health', async (req: Request, res: Response) => {
+  const geminiConfigured = Boolean(getGeminiApiKey());
+  const header = String(req.headers.authorization || '');
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  let isOfficialCaller = false;
+  if (token) {
+    const verified = await verifyFirebaseIdToken(token);
+    if (verified && isVerifiedIdentity(verified)) {
+      const role = await fetchUserRoleWithToken(verified.uid, token, verified.email, verified.emailVerified);
+      isOfficialCaller = ['admin', 'sarpanch', 'secretary'].includes(role);
+    }
+  }
+
+  if (!isOfficialCaller) {
+    res.json({
+      ok: true,
+      checkedAt: new Date().toISOString(),
+      aiConfigured: geminiConfigured,
+    });
+    return;
+  }
+
+  const twilioConfigured = isTwilioConfigured();
+  const whatsappConfigured = isWhatsAppConfigured();
+  const emailConfigured = Boolean(
+    process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL
+  );
+  const firebaseConfigured = Boolean(
+    fbPublicConfig.apiKey && fbPublicConfig.projectId && fbPublicConfig.firestoreDatabaseId
+  );
+  let uploadsWritable = false;
+  try {
+    fs.accessSync(UPLOAD_DIR, fs.constants.W_OK);
+    uploadsWritable = true;
+  } catch {
+    uploadsWritable = false;
+  }
+
+  res.json({
+    ok: true,
+    checkedAt: new Date().toISOString(),
+    services: {
+      backendApi: { status: 'connected', label: 'Backend Express API' },
+      firebase: {
+        status: firebaseConfigured ? 'connected' : 'unconfigured',
+        label: 'Firebase Auth & Firestore Config',
+      },
+      aiService: {
+        status: geminiConfigured ? 'connected' : 'unconfigured',
+        label: 'Gemini AI (Voice Transcription & Triage)',
+      },
+      smsProvider: {
+        status: twilioConfigured ? 'connected' : 'unconfigured',
+        label: 'Twilio SMS Alerts',
+      },
+      whatsappProvider: {
+        status: whatsappConfigured ? 'connected' : 'unconfigured',
+        label: 'Meta WhatsApp Business Cloud API',
+      },
+      storage: {
+        status: uploadsWritable ? 'connected' : 'disconnected',
+        firebaseBucketConfigured: Boolean(fbPublicConfig.storageBucket),
+        label: 'Media & Document Storage',
+      },
+      notifications: {
+        status: firebaseConfigured ? 'connected' : 'unconfigured',
+        smsEnabled: twilioConfigured,
+        emailEnabled: emailConfigured,
+        whatsappEnabled: whatsappConfigured,
+        label: 'Multi-Channel Notification Service',
+      },
+      payments: {
+        status: 'unconfigured',
+        label: 'Online Payment Gateway (Not Yet Configured)',
+      },
+    },
+  });
+});
+
 // =========================================================================
-// Media Upload & Streaming Routes
+// Media Upload & Streaming Routes (Magic-byte checked + signed access)
 // =========================================================================
 app.post('/api/media/upload', requireFirebaseAuth, uploadLimiter, upload.single('file'), (req: AuthedRequest, res: Response) => {
   const file = req.file;
@@ -520,6 +781,13 @@ app.post('/api/media/upload', requireFirebaseAuth, uploadLimiter, upload.single(
     return;
   }
 
+  if (!matchesMediaMagicBytes(file.buffer, mime)) {
+    res.status(400).json({
+      error: 'Uploaded file content does not match the declared media type.',
+    });
+    return;
+  }
+
   const maxAllowed = MAX_SIZE_BY_KIND[kind];
   if (file.size > maxAllowed) {
     res.status(400).json({
@@ -546,6 +814,8 @@ app.post('/api/media/upload', requireFirebaseAuth, uploadLimiter, upload.single(
       kind,
       size: file.size,
       originalName: String(file.originalname || filename).slice(0, 140),
+      uploaderUid: req.authUid,
+      visibility: 'private',
       createdAt: new Date().toISOString(),
     };
     mediaIndex[id] = record;
@@ -555,7 +825,7 @@ app.post('/api/media/upload', requireFirebaseAuth, uploadLimiter, upload.single(
       mimeType: mime,
       kind,
       size: file.size,
-      url: `/api/media/${id}`,
+      url: signMediaUrl(id),
     });
   } catch (err) {
     console.error('Upload save failed:', err);
@@ -563,7 +833,7 @@ app.post('/api/media/upload', requireFirebaseAuth, uploadLimiter, upload.single(
   }
 });
 
-app.get('/api/media/:id', (req: Request, res: Response) => {
+app.get('/api/media/:id', async (req: Request, res: Response) => {
   const id = String(req.params.id || '');
   if (!isValidMediaId(id)) {
     res.status(400).json({ error: 'Invalid media ID.' });
@@ -574,6 +844,28 @@ app.get('/api/media/:id', (req: Request, res: Response) => {
   if (!record) {
     res.status(404).json({ error: 'Media not found.' });
     return;
+  }
+
+  const expParam = String(req.query.exp || '');
+  const sigParam = String(req.query.sig || '');
+  const hasValidSig = verifyMediaSignature(id, expParam, sigParam);
+
+  if (record.visibility !== 'public' && !hasValidSig) {
+    const header = String(req.headers.authorization || '');
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const verified = token ? await verifyFirebaseIdToken(token) : null;
+    if (!verified || !isVerifiedIdentity(verified)) {
+      res.status(401).json({ error: 'Authentication required to access this media.' });
+      return;
+    }
+    const isOwner = Boolean(record.uploaderUid && record.uploaderUid === verified.uid);
+    if (!isOwner) {
+      const role = await fetchUserRoleWithToken(verified.uid, token, verified.email, verified.emailVerified);
+      if (!['admin', 'sarpanch', 'secretary', 'ward_member'].includes(role)) {
+        res.status(403).json({ error: 'You do not have permission to view this file.' });
+        return;
+      }
+    }
   }
 
   const filePath = resolveConfinedUploadPath(record.filename);
@@ -587,8 +879,9 @@ app.get('/api/media/:id', (req: Request, res: Response) => {
   const range = req.headers.range;
 
   res.setHeader('Content-Type', record.mimeType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cache-Control', record.visibility === 'public' ? 'public, max-age=3600' : 'private, no-store');
 
   if (range) {
     const match = /bytes=(\d*)-(\d*)/.exec(range);
@@ -1029,7 +1322,7 @@ Respond with concise JSON:
 // =========================================================================
 // AI Route: Read Aloud TTS (gemini-3.8-flash-lite-tts)
 // =========================================================================
-app.post('/api/ai/tts', ttsLimiter, async (req: AuthedRequest, res: Response) => {
+app.post('/api/ai/tts', requireFirebaseAuth, ttsLimiter, async (req: AuthedRequest, res: Response) => {
   const clients = createClients();
   if (!clients) {
     res.status(503).json({ error: 'TTS not configured', fallbackToBrowser: true });
@@ -1097,7 +1390,7 @@ app.get('/api/notifications/channels', (_req: Request, res: Response) => {
   res.json({ channels: getChannelStatus() });
 });
 
-app.post('/api/notifications/dispatch', requireFirebaseAuth, dispatchLimiter, async (req: AuthedRequest, res: Response) => {
+app.post('/api/notifications/dispatch', requireFirebaseAuth, requireOfficialRole, dispatchLimiter, async (req: AuthedRequest, res: Response) => {
   const { phone, email, messageTe, messageEn, lang = 'te', subject = 'Kokanarayanapalem Smart Gram Panchayat' } = req.body as {
     phone?: string;
     email?: string;
@@ -1110,6 +1403,16 @@ app.post('/api/notifications/dispatch', requireFirebaseAuth, dispatchLimiter, as
   const body = (lang === 'en' ? messageEn || messageTe : messageTe || messageEn) || '';
   if (!body.trim()) {
     res.status(400).json({ error: 'Notification message is empty.' });
+    return;
+  }
+  const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
+  if (cleanPhone && !/^\+?[0-9]{10,15}$/.test(cleanPhone.replace(/[\s()-]/g, ''))) {
+    res.status(400).json({ error: 'Invalid recipient phone format.' });
+    return;
+  }
+  const cleanEmail = typeof email === 'string' ? email.trim() : '';
+  if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    res.status(400).json({ error: 'Invalid recipient email format.' });
     return;
   }
 
@@ -1243,7 +1546,25 @@ app.post('/api/notifications/complaint-event', requireFirebaseAuth, dispatchLimi
       return;
     }
 
-    const priorityRaw = String(body.priority || stored.priority || 'Medium');
+    // Verify caller owns the complaint, is an official, or is the assigned ward member
+    const caller = await fetchUserRoleAndWardWithToken(
+      req.authUid!,
+      req.authToken!,
+      req.authEmail,
+      Boolean(req.authEmailVerified)
+    );
+    const isCallerOfficial = ['admin', 'sarpanch', 'secretary'].includes(caller.role);
+    const isCallerOwner = Boolean(stored.reporterUid && stored.reporterUid === req.authUid);
+    const isCallerWardMember = caller.role === 'ward_member' && caller.ward === stored.ward;
+    if (!isCallerOfficial && !isCallerOwner && !isCallerWardMember) {
+      res.status(403).json({
+        error: 'Not authorized to trigger alerts for this complaint.',
+      });
+      return;
+    }
+
+    // Trust Firestore-stored values over caller-supplied fields wherever available
+    const priorityRaw = String(stored.priority || body.priority || 'Medium');
     const priority = (['Emergency', 'High', 'Medium', 'Low'].includes(priorityRaw)
       ? priorityRaw
       : 'Medium') as ComplaintNotificationEvent['priority'];
@@ -1256,16 +1577,16 @@ app.post('/api/notifications/complaint-event', requireFirebaseAuth, dispatchLimi
         complaintId,
         eventType,
         ward: stored.ward,
-        category: String(body.category || 'General').slice(0, 80),
+        category: String(stored.category || body.category || 'General').slice(0, 80),
         priority,
-        status: String(body.status || 'Submitted').slice(0, 40),
+        status: String(stored.status || body.status || 'Submitted').slice(0, 40),
         previousStatus: body.previousStatus ? String(body.previousStatus).slice(0, 40) : undefined,
         location: body.location ? String(body.location).slice(0, 160) : undefined,
         summary: String(body.summary || 'Citizen complaint update.').slice(0, 300),
         summaryTe: body.summaryTe ? String(body.summaryTe).slice(0, 300) : undefined,
         assignedStaffName: body.assignedStaffName ? String(body.assignedStaffName).slice(0, 100) : undefined,
         citizenPhone: citizenPhone || undefined,
-        isUrgent: Boolean(body.isUrgent || priority === 'Emergency' || eventType === 'URGENT_ALERT'),
+        isUrgent: Boolean(priority === 'Emergency' || eventType === 'URGENT_ALERT'),
         isTest: false,
       },
       { idToken: req.authToken }
@@ -1292,12 +1613,14 @@ app.post('/api/notifications/complaint-event', requireFirebaseAuth, dispatchLimi
 // Twilio delivery status callback (HMAC-SHA1 verified)
 app.post('/api/notifications/twilio-status', (req: Request, res: Response) => {
   const sig = String(req.headers['x-twilio-signature'] || '');
+  const configuredBase = process.env.APP_PUBLIC_URL?.trim().replace(/\/$/, '');
   const configuredUrl =
     process.env.TWILIO_STATUS_CALLBACK_URL?.trim() ||
-    `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+    (configuredBase ? `${configuredBase}${req.originalUrl}` : '') ||
+    (!isProd ? `${req.protocol}://${req.get('host')}${req.originalUrl}` : '');
   const params = (req.body || {}) as Record<string, string>;
 
-  if (!verifyTwilioSignature({ signatureHeader: sig, url: configuredUrl, body: params })) {
+  if (!configuredUrl || !verifyTwilioSignature({ signatureHeader: sig, url: configuredUrl, body: params })) {
     res.status(403).send('Invalid Twilio signature');
     return;
   }
@@ -1464,7 +1787,7 @@ app.post(
 
 // Ward Member / Official: View Sarpanch voice-alert broadcasts scoped to a ward
 app.get('/api/ward/broadcasts', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
-  const caller = await fetchUserRoleAndWardWithToken(req.authUid!, req.authToken!, req.authEmail);
+  const caller = await fetchUserRoleAndWardWithToken(req.authUid!, req.authToken!, req.authEmail, Boolean(req.authEmailVerified));
   const isOfficialCaller = ['admin', 'sarpanch', 'secretary'].includes(caller.role);
   const isWardCaller = caller.role === 'ward_member' && caller.ward >= 1 && caller.ward <= 8;
 
@@ -1498,7 +1821,7 @@ app.post('/api/ward/broadcasts/:broadcastId/ack', requireFirebaseAuth, dispatchL
     return;
   }
 
-  const caller = await fetchUserRoleAndWardWithToken(req.authUid!, req.authToken!, req.authEmail);
+  const caller = await fetchUserRoleAndWardWithToken(req.authUid!, req.authToken!, req.authEmail, Boolean(req.authEmailVerified));
   const isOfficialCaller = ['admin', 'sarpanch'].includes(caller.role);
   const isWardCaller = caller.role === 'ward_member' && caller.ward >= 1 && caller.ward <= 8;
 
@@ -1536,6 +1859,11 @@ app.post('/api/ward/broadcasts/:broadcastId/ack', requireFirebaseAuth, dispatchL
 
   res.json({ ok: true, alert: updated });
 });
+
+// =========================================================================
+// Village Temple Notifications (Strictly Isolated from Complaint Routing)
+// =========================================================================
+// Temple notifications have moved directly to Firestore (`temple_notifications`).
 
 // =========================================================================
 // Mount Vite Middleware (Dev) or Static Dist (Prod)

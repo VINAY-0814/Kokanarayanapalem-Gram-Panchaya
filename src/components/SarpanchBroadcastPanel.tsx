@@ -26,16 +26,22 @@ import {
   type WardBroadcastOutcomeDto,
 } from '../lib/smartApi';
 import type { ComplaintPriority } from '../lib/smartData';
+import type { SmartUserProfile } from '../lib/firestoreService';
+import {
+  saveWardBroadcastToFirestore,
+  subscribeWardBroadcastAcks,
+  subscribeWardBroadcasts,
+  type FirestoreWardBroadcast,
+  type FirestoreWardBroadcastAck,
+} from '../lib/broadcastStore';
 
 interface SarpanchBroadcastPanelProps {
   lang: Lang;
   wards: Ward[];
   senderName: string;
-  isDemoSandbox?: boolean;
+  actor?: SmartUserProfile | null;
   twilioConfigured?: boolean;
   whatsappConfigured?: boolean;
-  externalDemoBroadcasts?: WardBroadcastOutcomeDto[];
-  onDemoBroadcastCreated?: (b: WardBroadcastOutcomeDto) => void;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
 
@@ -157,11 +163,9 @@ export function SarpanchBroadcastPanel({
   lang,
   wards,
   senderName,
-  isDemoSandbox = false,
+  actor = null,
   twilioConfigured = false,
   whatsappConfigured = false,
-  externalDemoBroadcasts,
-  onDemoBroadcastCreated,
   onToast,
 }: SarpanchBroadcastPanelProps) {
   const isTe = lang === 'te';
@@ -187,6 +191,8 @@ export function SarpanchBroadcastPanel({
   const [sending, setSending] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [history, setHistory] = useState<WardBroadcastOutcomeDto[]>([]);
+  const [fsBroadcasts, setFsBroadcasts] = useState<FirestoreWardBroadcast[]>([]);
+  const [fsAcks, setFsAcks] = useState<FirestoreWardBroadcastAck[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [liveTwilio, setLiveTwilio] = useState(twilioConfigured);
   const [liveWhatsApp, setLiveWhatsApp] = useState(whatsappConfigured);
@@ -240,7 +246,6 @@ export function SarpanchBroadcastPanel({
   }, [stopAllCapture]);
 
   const loadHistory = useCallback(async () => {
-    if (isDemoSandbox) return;
     setLoadingHistory(true);
     try {
       const res = await fetchWardBroadcastHistory(15);
@@ -248,15 +253,25 @@ export function SarpanchBroadcastPanel({
       setLiveTwilio(res.twilioConfigured);
       setLiveWhatsApp(res.whatsappConfigured);
     } catch {
-      // Keep UI usable even if history cannot be fetched yet
+      // Keep UI usable with Firestore broadcasts even if server SMS history is unavailable
     } finally {
       setLoadingHistory(false);
     }
-  }, [isDemoSandbox]);
+  }, []);
 
   useEffect(() => {
     void loadHistory();
   }, [loadHistory]);
+
+  useEffect(() => {
+    if (!actor) return;
+    const unsubB = subscribeWardBroadcasts(actor, setFsBroadcasts);
+    const unsubA = subscribeWardBroadcastAcks(actor, setFsAcks);
+    return () => {
+      unsubB();
+      unsubA();
+    };
+  }, [actor]);
 
   const sortedWards = useMemo(() => [...wards].sort((a, b) => a.id - b.id), [wards]);
 
@@ -320,15 +335,13 @@ export function SarpanchBroadcastPanel({
     }
     setConfirmOpen(false);
 
-    // Prefer live Telugu Web Speech dictation in Demo Sandbox (no server AI write needed),
-    // and as fallback if MediaRecorder isn't supported.
     const SpeechCtor = getSpeechRecognitionCtor();
     const canMediaRecord =
       typeof navigator !== 'undefined' &&
       Boolean(navigator.mediaDevices?.getUserMedia) &&
       typeof MediaRecorder !== 'undefined';
 
-    if (!isDemoSandbox && canMediaRecord) {
+    if (canMediaRecord) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         streamRef.current = stream;
@@ -451,15 +464,6 @@ export function SarpanchBroadcastPanel({
       onToast(isTe ? 'ముందుగా తెలుగు సందేశం రాయండి.' : 'Enter a Telugu message first.', 'info');
       return;
     }
-    if (isDemoSandbox) {
-      onToast(
-        isTe
-          ? 'డెమో సాండ్‌బాక్స్‌లో ఆటో-అనువాదం కోసం Firebase తో సైన్ ఇన్ చేయండి (లేదా మాన్యువల్‌గా రాయండి).'
-          : 'Auto-translate uses the live server when signed in with Firebase; edit the English line manually in Demo Sandbox.',
-        'info'
-      );
-      return;
-    }
     setTranslating(true);
     try {
       const res = await translateAnnouncementWithAi({ title: title.trim() || 'Voice Alert', text: src });
@@ -513,63 +517,6 @@ export function SarpanchBroadcastPanel({
 
     setSending(true);
     try {
-      if (isDemoSandbox) {
-        const nowIso = new Date().toISOString();
-        const bId = `DEMO-BCAST-${Date.now().toString(36).toUpperCase().slice(-5)}`;
-        const demoRecipients = selectedWards.map((wId) => {
-          const wObj = sortedWards.find((w) => w.id === wId);
-          return {
-            logId: `DEMO-WRD-${wId}-${Date.now().toString(36).slice(-3)}`,
-            ward: wId,
-            wardNameEn: wObj?.name || `Ward ${wId}`,
-            wardNameTe: wObj?.te || `వార్డు ${wId}`,
-            recipientName: wObj?.member || `Ward ${wId} Member`,
-            maskedPhone: '••••',
-            status: 'queued' as DeliveryStatus,
-            providerStatus: 'demo_simulated',
-            whatsappStatus: 'queued' as DeliveryStatus,
-          };
-        });
-        const demoOutcome: WardBroadcastOutcomeDto = {
-          broadcastId: bId,
-          createdAt: nowIso,
-          title: title.trim() || (priority === 'Emergency' ? 'Emergency Voice Alert' : 'Ward Voice Alert'),
-          transcriptTe: cleanTe,
-          translationEn: translationEn.trim() || undefined,
-          priority,
-          isUrgent: priority === 'Emergency',
-          targetWards: [...selectedWards],
-          senderName: senderName || 'Demo Sarpanch',
-          messageBody: previewBody,
-          recipients: demoRecipients,
-          summary: {
-            total: demoRecipients.length,
-            sent: 0,
-            queued: demoRecipients.length,
-            delivered: 0,
-            failed: 0,
-            acknowledged: 0,
-          },
-          twilioConfigured: false,
-          whatsappConfigured: false,
-          isDemoSimulated: true,
-        };
-        if (onDemoBroadcastCreated) {
-          onDemoBroadcastCreated(demoOutcome);
-        } else {
-          setHistory((prev) => [demoOutcome, ...prev].slice(0, 15));
-        }
-        setExpandedId(demoOutcome.broadcastId);
-        setConfirmOpen(false);
-        onToast(
-          isTe
-            ? `డెమో ప్రసారం పూర్తయింది: ${demoRecipients.length} వార్డు సభ్యులకు స్థానికంగా నమోదైంది (నిజమైన SMS పంపబడలేదు).`
-            : `Demo broadcast simulated for ${demoRecipients.length} ward member(s) locally (no real SMS sent).`,
-          'success'
-        );
-        return;
-      }
-
       const outcome = await sendWardVoiceBroadcast({
         wards: selectedWards,
         title: title.trim() || undefined,
@@ -577,6 +524,34 @@ export function SarpanchBroadcastPanel({
         translationEn: translationEn.trim() || undefined,
         priority,
       });
+      if (actor) {
+        try {
+          const smsStatus: 'queued' | 'sent' | 'failed' =
+            outcome.summary.sent > 0
+              ? 'sent'
+              : outcome.summary.failed > 0 && outcome.summary.queued === 0
+                ? 'failed'
+                : 'queued';
+          await saveWardBroadcastToFirestore(
+            {
+              id: outcome.broadcastId,
+              title: outcome.title,
+              transcriptTe: outcome.transcriptTe,
+              translationEn: outcome.translationEn,
+              priority: outcome.priority,
+              isUrgent: outcome.isUrgent,
+              targetWards: outcome.targetWards,
+              messageBody: outcome.messageBody || previewBody,
+              createdAt: outcome.createdAt,
+              smsStatus,
+              whatsappStatus: outcome.whatsappConfigured ? smsStatus : 'queued',
+            },
+            actor
+          );
+        } catch (fsErr) {
+          console.warn('Firestore broadcast mirror warning:', fsErr);
+        }
+      }
       setHistory((prev) => [outcome, ...prev.filter((h) => h.broadcastId !== outcome.broadcastId)].slice(0, 20));
       setExpandedId(outcome.broadcastId);
       setConfirmOpen(false);
@@ -627,32 +602,27 @@ export function SarpanchBroadcastPanel({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold shrink-0">
-          {isDemoSandbox ? (
-            <span className="px-2.5 py-1 rounded-lg bg-[#FFF6EC] text-[#6B3A10] border border-[#F0CFA6]">
-              {isTe ? 'డెమో సాండ్‌బాక్స్ (లోకల్)' : 'Demo Sandbox (Local Only)'}
-            </span>
-          ) : (
-            <>
-              <span
-                className={`px-2 py-1 rounded-lg border ${
-                  liveTwilio
-                    ? 'bg-[#EFF5EA] text-[#1B6B3A] border-[#CFE0C7]'
-                    : 'bg-[#FFF6EC] text-[#9A3412] border-[#F0CFA6]'
-                }`}
-              >
-                {liveTwilio ? '● Twilio SMS Live' : '○ SMS Queued Log Mode'}
-              </span>
-              <span
-                className={`px-2 py-1 rounded-lg border ${
-                  liveWhatsApp
-                    ? 'bg-[#EFF5EA] text-[#1B6B3A] border-[#CFE0C7]'
-                    : 'bg-[#FAF9F3] text-[#455B50] border-[#DFE3D5]'
-                }`}
-              >
+          <span className="px-2 py-1 rounded-lg border bg-[#EFF5EA] text-[#1B6B3A] border-[#CFE0C7]">
+            ● {isTe ? 'Firestore లైవ్ రసీదు' : 'Firestore Live Acks'}
+          </span>
+          <span
+            className={`px-2 py-1 rounded-lg border ${
+              liveTwilio
+                ? 'bg-[#EFF5EA] text-[#1B6B3A] border-[#CFE0C7]'
+                : 'bg-[#FFF6EC] text-[#9A3412] border-[#F0CFA6]'
+            }`}
+          >
+            {liveTwilio ? '● Twilio SMS Live' : '○ SMS Queued Log Mode'}
+          </span>
+          <span
+            className={`px-2 py-1 rounded-lg border ${
+              liveWhatsApp
+                ? 'bg-[#EFF5EA] text-[#1B6B3A] border-[#CFE0C7]'
+                : 'bg-[#FAF9F3] text-[#455B50] border-[#DFE3D5]'
+            }`}
+          >
                 {liveWhatsApp ? '● WhatsApp Live' : '○ WA Queued'}
-              </span>
-            </>
-          )}
+          </span>
         </div>
       </div>
 
@@ -901,13 +871,6 @@ export function SarpanchBroadcastPanel({
             >
               {previewBody}
             </div>
-            {isDemoSandbox && (
-              <div className="rounded-xl bg-[#FFF6EC] border border-[#F0CFA6] p-2.5 text-[11px] text-[#6B3A10]">
-                {isTe
-                  ? 'డెమో సాండ్‌బాక్స్‌లో పంపిన సందేశాలు ఈ సెషన్‌లో మాత్రమే నమోదవుతాయి — నిజమైన SMS వెళ్లదు.'
-                  : 'Demo Sandbox simulates broadcast logs in this browser session only — zero real SMS or database writes occur.'}
-              </div>
-            )}
           </div>
 
           <div className="rounded-2xl border border-[#CFE0C7] bg-[#EFF5EA] p-3.5 space-y-2.5">
@@ -940,13 +903,9 @@ export function SarpanchBroadcastPanel({
                 <div className="text-[11px] font-semibold text-[#162E21] flex items-start gap-1.5">
                   <AlertTriangle className="w-4 h-4 text-[#D97724] shrink-0 mt-0.5" />
                   <span>
-                    {isDemoSandbox
-                      ? isTe
-                        ? `వార్డులు ${selectedWards.join(', ')} కు డెమో SMS అలర్ట్ లాగ్ చేయాలా?`
-                        : `Simulate voice-alert SMS broadcast to Wards ${selectedWards.join(', ')}?`
-                      : isTe
-                        ? `వార్డులు ${selectedWards.join(', ')} సభ్యులకు వెంటనే తెలుగు SMS అలర్ట్ పంపాలా?`
-                        : `Send this Telugu voice-alert SMS to Wards ${selectedWards.join(', ')} now?`}
+                    {isTe
+                      ? `వార్డులు ${selectedWards.join(', ')} సభ్యులకు వెంటనే తెలుగు అలర్ట్ పంపాలా?`
+                      : `Send this Telugu voice-alert to Wards ${selectedWards.join(', ')} now?`}
                   </span>
                 </div>
                 <div className="flex gap-2">
@@ -982,21 +941,93 @@ export function SarpanchBroadcastPanel({
           <div className="text-xs font-bold text-[#162E21]">
             {isTe ? `ఇటీవలి వాయిస్ అలర్ట్ ప్రసారాలు (${history.length})` : `Recent Voice-Alert Broadcasts (${history.length})`}
           </div>
-          {!isDemoSandbox && (
-            <button
-              type="button"
-              disabled={loadingHistory}
-              onClick={() => void loadHistory()}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#DFE3D5] bg-white text-[10px] font-semibold text-[#162E21] cursor-pointer"
-            >
-              <RefreshCw className={`w-3 h-3 ${loadingHistory ? 'animate-spin' : ''}`} />
-              <span>{isTe ? 'రిఫ్రెష్' : 'Refresh'}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={loadingHistory}
+            onClick={() => void loadHistory()}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#DFE3D5] bg-white text-[10px] font-semibold text-[#162E21] cursor-pointer"
+          >
+            <RefreshCw className={`w-3 h-3 ${loadingHistory ? 'animate-spin' : ''}`} />
+            <span>{isTe ? 'రిఫ్రెష్' : 'Refresh'}</span>
+          </button>
         </div>
 
         {(() => {
-          const displayedHistory = isDemoSandbox && externalDemoBroadcasts ? externalDemoBroadcasts : history;
+          const ackMap = new Map<string, FirestoreWardBroadcastAck>();
+          for (const a of fsAcks) {
+            ackMap.set(`${a.broadcastId}_W${a.ward}`, a);
+          }
+          const byId = new Map<string, WardBroadcastOutcomeDto>();
+          for (const h of history) {
+            byId.set(h.broadcastId, h);
+          }
+          for (const fb of fsBroadcasts) {
+            if (!byId.has(fb.id)) {
+              const recipients = fb.targetWards.map((wId) => {
+                const wObj = sortedWards.find((w) => w.id === wId);
+                const ack = ackMap.get(`${fb.id}_W${wId}`);
+                return {
+                  logId: `${fb.id}_W${wId}`,
+                  ward: wId,
+                  wardNameEn: wObj?.name || `Ward ${wId}`,
+                  wardNameTe: wObj?.te || `వార్డు ${wId}`,
+                  recipientName: wObj?.member || `Ward ${wId} Member`,
+                  maskedPhone: '',
+                  status: (fb.smsStatus || 'queued') as DeliveryStatus,
+                  providerStatus: fb.smsStatus || 'queued',
+                  whatsappStatus: (fb.whatsappStatus || 'queued') as DeliveryStatus,
+                  acknowledgedAt: ack?.acknowledgedAt,
+                  ackNote: ack?.ackNote,
+                  acknowledgedByName: ack?.acknowledgedByName,
+                };
+              });
+              const acked = recipients.filter((r) => Boolean(r.acknowledgedAt)).length;
+              byId.set(fb.id, {
+                broadcastId: fb.id,
+                createdAt: fb.createdAt,
+                title: fb.title,
+                transcriptTe: fb.transcriptTe,
+                translationEn: fb.translationEn,
+                priority: fb.priority,
+                isUrgent: fb.isUrgent,
+                targetWards: fb.targetWards,
+                senderName: fb.senderName || senderName,
+                messageBody: fb.messageBody,
+                recipients,
+                summary: {
+                  total: recipients.length,
+                  sent: fb.smsStatus === 'sent' ? recipients.length : 0,
+                  queued: fb.smsStatus === 'queued' || !fb.smsStatus ? recipients.length : 0,
+                  delivered: 0,
+                  failed: fb.smsStatus === 'failed' ? recipients.length : 0,
+                  acknowledged: acked,
+                },
+                twilioConfigured: liveTwilio,
+                whatsappConfigured: liveWhatsApp,
+              });
+            }
+          }
+          const displayedHistory = Array.from(byId.values())
+            .map((b) => {
+              const mergedRecipients = b.recipients.map((r) => {
+                const fsAck = ackMap.get(`${b.broadcastId}_W${r.ward}`);
+                if (!fsAck) return r;
+                return {
+                  ...r,
+                  acknowledgedAt: fsAck.acknowledgedAt || r.acknowledgedAt,
+                  ackNote: fsAck.ackNote ?? r.ackNote,
+                  acknowledgedBy: fsAck.acknowledgedByName || r.acknowledgedBy,
+                };
+              });
+              const ackCountLive = mergedRecipients.filter((r) => Boolean(r.acknowledgedAt)).length;
+              return {
+                ...b,
+                recipients: mergedRecipients,
+                summary: { ...b.summary, acknowledged: ackCountLive },
+              };
+            })
+            .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+            .slice(0, 20);
           if (displayedHistory.length === 0) {
             return (
               <div className="p-4 text-center text-xs text-[#667B70]">
@@ -1022,11 +1053,6 @@ export function SarpanchBroadcastPanel({
                         {b.isUrgent && (
                           <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-100 text-red-700 border border-red-200">
                             {isTe ? 'అత్యవసరం' : 'EMERGENCY'}
-                          </span>
-                        )}
-                        {b.isDemoSimulated && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#FFF6EC] text-[#6B3A10] border border-[#F0CFA6]">
-                            DEMO
                           </span>
                         )}
                       </div>

@@ -203,15 +203,32 @@ export function isWhatsAppConfigured(): boolean {
   return Boolean(token && phoneId);
 }
 
+const OFFICIAL_DEFAULT_SARPANCH = {
+  name: 'Smt. Veernala Adhi Lakshmi',
+  nameTe: 'శ్రీమతి వీర్నాల ఆదిలక్ష్మి గారు',
+};
+
+const OFFICIAL_DEFAULT_WARD_MEMBERS: Record<number, { name: string; nameTe: string }> = {
+  1: { name: 'Dasari Kameswari', nameTe: 'దాసరి కామేశ్వరి' },
+  2: { name: 'Veernala Nancharaya', nameTe: 'వీర్నాల నాంచారయ్య' },
+  3: { name: 'Kitikila Sitamahalakshmi', nameTe: 'కిటికిల సీతామహాలక్ష్మి' },
+  4: { name: 'Pulli Savitri', nameTe: 'పుల్లి సావిత్రి' },
+  5: { name: 'Yarramsetty Lokesh', nameTe: 'యర్రంశెట్టి లోకేష్' },
+  6: { name: 'Motturi Posha Rani', nameTe: 'మొట్టూరి పోషా రాణి' },
+  7: { name: 'Chittibomma Nagarjuna', nameTe: 'చిట్టిబొమ్మ నాగార్జున' },
+  8: { name: 'Veernala Sirisha', nameTe: 'వీర్నాల శిరీష' },
+};
+
 function getDefaultContactsFromSeed(): ContactDirectory {
   const fallbackWards: WardMemberContact[] = Array.from({ length: 8 }, (_, idx) => {
     const id = idx + 1;
+    const def = OFFICIAL_DEFAULT_WARD_MEMBERS[id];
     return {
       ward: id,
       wardNameEn: `Ward ${id}`,
       wardNameTe: `వార్డు ${id}`,
-      name: `Ward ${id} Member`,
-      nameTe: `వార్డు ${id} సభ్యుడు`,
+      name: def?.name || `Ward ${id} Member`,
+      nameTe: def?.nameTe || `వార్డు ${id} సభ్యులు`,
       phone: '',
       active: true,
       memberUid: '',
@@ -219,25 +236,20 @@ function getDefaultContactsFromSeed(): ContactDirectory {
   });
 
   const fallback: ContactDirectory = {
-    sarpanch: { name: 'Sarpanch', nameTe: 'సర్పంచ్', phone: '', active: true, memberUid: '' },
+    sarpanch: {
+      name: OFFICIAL_DEFAULT_SARPANCH.name,
+      nameTe: OFFICIAL_DEFAULT_SARPANCH.nameTe,
+      phone: '',
+      active: true,
+      memberUid: '',
+    },
     wards: fallbackWards,
     updatedAt: new Date().toISOString(),
   };
 
   try {
     if (!fs.existsSync(SEED_FILE)) return fallback;
-    const raw = JSON.parse(fs.readFileSync(SEED_FILE, 'utf8')) as {
-      SEED?: {
-        meta?: { sarpanch?: { name?: string; nameTe?: string; phone?: string } };
-        wards?: Array<{
-          id?: number;
-          name?: string;
-          te?: string;
-          member?: string;
-          memberTe?: string;
-          phone?: string;
-        }>;
-      };
+    type SeedShape = {
       meta?: { sarpanch?: { name?: string; nameTe?: string; phone?: string } };
       wards?: Array<{
         id?: number;
@@ -248,15 +260,19 @@ function getDefaultContactsFromSeed(): ContactDirectory {
         phone?: string;
       }>;
     };
+    const raw = JSON.parse(fs.readFileSync(SEED_FILE, 'utf8')) as SeedShape & {
+      defaultData?: SeedShape;
+      SEED?: SeedShape;
+    };
 
-    const seedRoot = raw.SEED || raw;
+    const seedRoot = raw.defaultData || raw.SEED || raw;
     const s = seedRoot.meta?.sarpanch;
     const seededWards = Array.isArray(seedRoot.wards) ? seedRoot.wards : [];
 
     return {
       sarpanch: {
-        name: String(s?.name || 'Sarpanch').slice(0, 100),
-        nameTe: String(s?.nameTe || 'సర్పంచ్').slice(0, 120),
+        name: String(s?.name || OFFICIAL_DEFAULT_SARPANCH.name).slice(0, 100),
+        nameTe: String(s?.nameTe || OFFICIAL_DEFAULT_SARPANCH.nameTe).slice(0, 120),
         phone: normalizeIndianPhone(s?.phone || ''),
         active: true,
         memberUid: '',
@@ -264,12 +280,13 @@ function getDefaultContactsFromSeed(): ContactDirectory {
       wards: Array.from({ length: 8 }, (_, idx) => {
         const wNum = idx + 1;
         const found = seededWards.find((w) => Number(w.id) === wNum);
+        const def = OFFICIAL_DEFAULT_WARD_MEMBERS[wNum];
         return {
           ward: wNum,
           wardNameEn: String(found?.name || `Ward ${wNum}`).slice(0, 80),
           wardNameTe: String(found?.te || `వార్డు ${wNum}`).slice(0, 100),
-          name: String(found?.member || `Ward ${wNum} Member`).slice(0, 100),
-          nameTe: String(found?.memberTe || `వార్డు ${wNum} సభ్యుడు`).slice(0, 120),
+          name: String(def?.name || found?.member || `Ward ${wNum} Member`).slice(0, 100),
+          nameTe: String(def?.nameTe || found?.memberTe || `వార్డు ${wNum} సభ్యులు`).slice(0, 120),
           phone: normalizeIndianPhone(found?.phone || ''),
           active: true,
           memberUid: '',
@@ -282,47 +299,107 @@ function getDefaultContactsFromSeed(): ContactDirectory {
   }
 }
 
+function isLegacyPlaceholderName(name: string): boolean {
+  const n = (name || '').trim().toLowerCase();
+  if (!n) return true;
+  if (n === 'sarpanch' || n === 'సర్పంచ్') return true;
+  if (/^ward\s*\d+\s*member$/.test(n)) return true;
+  if (/^వార్డు\s*\d+\s*సభ్యు/.test(n)) return true;
+  const legacyNames = [
+    'lakshmi narayana',
+    'ramesh naik',
+    'padma rani',
+    'venkat rao',
+    'kavitha devi',
+    'suresh goud',
+    'anitha kumari',
+    'mallikarjun',
+    'swapna reddy',
+    'లక్ష్మీ నారాయణ',
+    'రమేష్ నాయక్',
+    'పద్మా రాణి',
+    'వెంకట్ రావు',
+    'కవితా దేవి',
+    'సురేష్ గౌడ్',
+    'అనితా కుమారి',
+    'మల్లికార్జున్',
+    'స్వప్నా రెడ్డి',
+  ];
+  return legacyNames.some((old) => n.includes(old));
+}
+
+function sanitizeStoredPhone(phone: string): string {
+  const norm = normalizeIndianPhone(phone || '');
+  if (/^(\+91)?984801100\d$/.test(norm)) return '';
+  return norm;
+}
+
 function loadStore(): NotificationStoreState {
   ensureDataDir();
   try {
     if (fs.existsSync(STORE_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')) as Partial<NotificationStoreState>;
       const defaults = getDefaultContactsFromSeed();
-      return {
-        contacts:
-          parsed.contacts?.sarpanch && Array.isArray(parsed.contacts?.wards)
-            ? {
-                sarpanch: {
+      let migrated = false;
+      const contacts =
+        parsed.contacts?.sarpanch && Array.isArray(parsed.contacts?.wards)
+          ? {
+              sarpanch: (() => {
+                const rawName = String(parsed.contacts!.sarpanch.name || '');
+                const rawNameTe = String(parsed.contacts!.sarpanch.nameTe || '');
+                const useDefName = isLegacyPlaceholderName(rawName);
+                const useDefNameTe = isLegacyPlaceholderName(rawNameTe);
+                const cleanedPhone = sanitizeStoredPhone(parsed.contacts!.sarpanch.phone || '');
+                if (useDefName || useDefNameTe || cleanedPhone !== normalizeIndianPhone(parsed.contacts!.sarpanch.phone || '')) {
+                  migrated = true;
+                }
+                return {
                   ...defaults.sarpanch,
-                  ...parsed.contacts.sarpanch,
-                  phone: normalizeIndianPhone(parsed.contacts.sarpanch.phone || ''),
-                },
-                wards: Array.from({ length: 8 }, (_, i) => {
-                  const wNum = i + 1;
-                  const existing = parsed.contacts!.wards.find((w) => Number(w.ward) === wNum);
-                  const def = defaults.wards[i];
-                  return existing
-                    ? {
-                        ward: wNum,
-                        wardNameEn: String(existing.wardNameEn || def.wardNameEn),
-                        wardNameTe: String(existing.wardNameTe || def.wardNameTe),
-                        name: String(existing.name || def.name),
-                        nameTe: String(existing.nameTe || def.nameTe),
-                        phone: normalizeIndianPhone(existing.phone || ''),
-                        active: existing.active !== false,
-                        memberUid: String(existing.memberUid || ''),
-                      }
-                    : def;
-                }),
-                updatedAt: parsed.contacts.updatedAt || defaults.updatedAt,
-                updatedBy: parsed.contacts.updatedBy,
-              }
-            : defaults,
+                  ...parsed.contacts!.sarpanch,
+                  name: useDefName ? defaults.sarpanch.name : rawName,
+                  nameTe: useDefNameTe ? defaults.sarpanch.nameTe : rawNameTe,
+                  phone: cleanedPhone,
+                };
+              })(),
+              wards: Array.from({ length: 8 }, (_, i) => {
+                const wNum = i + 1;
+                const existing = parsed.contacts!.wards.find((w) => Number(w.ward) === wNum);
+                const def = defaults.wards[i];
+                if (!existing) {
+                  migrated = true;
+                  return def;
+                }
+                const useDefName = isLegacyPlaceholderName(existing.name || '');
+                const useDefNameTe = isLegacyPlaceholderName(existing.nameTe || '');
+                const cleanedPhone = sanitizeStoredPhone(existing.phone || '');
+                if (useDefName || useDefNameTe || cleanedPhone !== normalizeIndianPhone(existing.phone || '')) {
+                  migrated = true;
+                }
+                return {
+                  ward: wNum,
+                  wardNameEn: String(existing.wardNameEn || def.wardNameEn),
+                  wardNameTe: String(existing.wardNameTe || def.wardNameTe),
+                  name: useDefName ? def.name : String(existing.name),
+                  nameTe: useDefNameTe ? def.nameTe : String(existing.nameTe),
+                  phone: cleanedPhone,
+                  active: existing.active !== false,
+                  memberUid: String(existing.memberUid || ''),
+                };
+              }),
+              updatedAt: migrated ? new Date().toISOString() : parsed.contacts.updatedAt || defaults.updatedAt,
+              updatedBy: parsed.contacts.updatedBy,
+            }
+          : defaults;
+
+      const state: NotificationStoreState = {
+        contacts,
         sarpanchLogs: Array.isArray(parsed.sarpanchLogs) ? parsed.sarpanchLogs : [],
         wardMemberLogs: Array.isArray(parsed.wardMemberLogs) ? parsed.wardMemberLogs : [],
         citizenLogs: Array.isArray(parsed.citizenLogs) ? parsed.citizenLogs : [],
         dedupeKeys: parsed.dedupeKeys && typeof parsed.dedupeKeys === 'object' ? parsed.dedupeKeys : {},
       };
+      if (migrated) saveStore(state);
+      return state;
     }
   } catch (err) {
     console.warn('Notification store corrupt/unreadable, re-initializing defaults:', err);
@@ -1272,7 +1349,7 @@ export async function runRoutingVerificationTest(): Promise<VerificationReport> 
       location: 'Main Road, Ward 1',
       summary: 'Two street lights near temple road are not turning on.',
       summaryTe: 'ఆలయ రహదారి వద్ద రెండు వీధి దీపాలు వెలగడం లేదు.',
-      citizenPhone: '9848001111',
+      citizenPhone: '',
       isTest: true,
     },
     {
@@ -1285,7 +1362,7 @@ export async function runRoutingVerificationTest(): Promise<VerificationReport> 
       location: 'SC Colony, Ward 5',
       summary: 'Low water pressure in morning pipeline supply.',
       summaryTe: 'ఉదయం తాగునీటి సరఫరాలో తక్కువ పీడనం ఉంది.',
-      citizenPhone: '9848005555',
+      citizenPhone: '',
       isTest: true,
     },
     {
@@ -1298,7 +1375,7 @@ export async function runRoutingVerificationTest(): Promise<VerificationReport> 
       location: 'Canal Road, Ward 8',
       summary: 'Side drain cleared and repaired by sanitation staff.',
       summaryTe: 'పారిశుధ్య సిబ్బంది డ్రైనేజీ శుభ్రం చేశారు.',
-      citizenPhone: '9848008888',
+      citizenPhone: '',
       isTest: true,
     },
     {

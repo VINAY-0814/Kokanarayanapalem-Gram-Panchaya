@@ -5,7 +5,9 @@ import {
   Download,
   FileText,
   Home,
+  Landmark,
   LayoutGrid,
+  Lightbulb,
   Map,
   Mic,
   Settings,
@@ -105,6 +107,8 @@ export function MobileBottomNav({
               {[
                 { id: 'scheme' as TabId, Icon: Wallet, te: '₹3,000 పథకం', en: '₹3,000 Scheme' },
                 { id: 'services' as TabId, Icon: FileText, te: 'సర్టిఫికెట్లు & పన్నులు', en: 'Certificates & Tax' },
+                { id: 'community' as TabId, Icon: Lightbulb, te: 'గ్రామ హబ్ & అత్యవసర', en: 'Community & SOS' },
+                { id: 'temples' as TabId, Icon: Landmark, te: 'దేవాలయాలు', en: 'Temples' },
                 { id: 'wards' as TabId, Icon: Map, te: '8 వార్డులు & పనులు', en: '8 Wards & Works' },
                 { id: 'meetings' as TabId, Icon: Calendar, te: 'గ్రామ సభలు', en: 'Gram Sabha' },
                 { id: 'dashboard' as TabId, Icon: LayoutGrid, te: 'డ్యాష్‌బోర్డ్', en: 'Dashboards' },
@@ -185,7 +189,7 @@ export function MobileBottomNav({
             type="button"
             onClick={() => setMoreOpen((v) => !v)}
             className={navItemClass(
-              moreOpen || ['scheme', 'services', 'wards', 'meetings', 'dashboard', 'downloads', 'settings'].includes(tab)
+              moreOpen || ['scheme', 'services', 'community', 'temples', 'wards', 'meetings', 'dashboard', 'downloads', 'settings'].includes(tab)
             )}
           >
             <LayoutGrid className="w-5 h-5" />

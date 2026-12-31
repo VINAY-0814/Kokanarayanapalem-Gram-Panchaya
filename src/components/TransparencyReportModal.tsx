@@ -1,7 +1,13 @@
 import { Printer, X, ShieldCheck } from 'lucide-react';
 import type { FinancialsSummary, Lang, PortalData } from '../types/portal';
 import type { SmartComplaint } from '../lib/firestoreService';
-import { PANCHAYAT_LOGO_SRC } from '../utils/portalHelpers';
+import {
+  getRepresentativePhotoUrl,
+  OFFICIAL_SARPANCH,
+  VILLAGE_LOCATION,
+} from '../data/officialRepresentatives';
+import { PANCHAYAT_LOGO_SRC, getWardColor } from '../utils/portalHelpers';
+import { RepresentativeAvatar } from './RepresentativeAvatar';
 
 interface TransparencyReportModalProps {
   lang: Lang;
@@ -79,16 +85,23 @@ export function TransparencyReportModal({
               />
               <div>
                 <div className="text-xs font-bold uppercase tracking-wider text-[#1B6B3A]">
-                  కొకనారాయణపాలెం గ్రామ పంచాయతీ · Kokanarayanapalem Gram Panchayat
+                  {VILLAGE_LOCATION.villageTe} గ్రామ పంచాయతీ · {VILLAGE_LOCATION.mandalTe}, {VILLAGE_LOCATION.districtTe}
                 </div>
                 <h1 className="text-2xl font-extrabold mt-0.5">
                   ప్రజా పారదర్శకత నివేదిక / Public Transparency Report
                 </h1>
                 <p className="text-xs text-[#455B50] mt-1">
-                  తేదీ / Generated: {generatedDate} · గోప్యతా రక్షణ: వ్యక్తిగత ఆధార్ / ఫోన్ నంబర్లు మినహాయించబడ్డాయి
+                  తేదీ / Generated: {generatedDate} · సర్పంచ్ / Sarpanch: {OFFICIAL_SARPANCH.fullNameTe} ({OFFICIAL_SARPANCH.fullName})
                 </p>
               </div>
             </div>
+            <RepresentativeAvatar
+              src={data.meta.sarpanch.photoURL || OFFICIAL_SARPANCH.photoURL}
+              name={OFFICIAL_SARPANCH.fullName}
+              size="lg"
+              ringColor="#D97724"
+              className="hidden sm:block"
+            />
           </header>
 
           {/* Executive Financial & Service Summary */}
@@ -193,7 +206,17 @@ export function TransparencyReportModal({
                     <td className="p-2.5 font-semibold">
                       వార్డు {w.id} — {w.te} / {w.name}
                     </td>
-                    <td className="p-2.5">{w.memberTe || w.member}</td>
+                    <td className="p-2.5">
+                      <div className="flex items-center gap-2">
+                        <RepresentativeAvatar
+                          src={w.photoURL || getRepresentativePhotoUrl(w.id)}
+                          name={w.member}
+                          size="xs"
+                          ringColor={getWardColor(w.id)}
+                        />
+                        <span>{w.memberTe} / {w.member}</span>
+                      </div>
+                    </td>
                     <td className="p-2.5 text-right tabular-nums">{w.households}</td>
                     <td className="p-2.5 text-right tabular-nums font-bold">{formatINR(w.budget)}</td>
                   </tr>
@@ -246,7 +269,10 @@ export function TransparencyReportModal({
             <div className="text-right">
               <div className="h-8" />
               <div className="border-t border-[#162E21] px-4 pt-1 font-semibold text-[#162E21]">
-                సర్పంచ్ / కార్యదర్శి సంతకం
+                {OFFICIAL_SARPANCH.fullNameTe} / {OFFICIAL_SARPANCH.fullName}
+              </div>
+              <div className="text-[11px] text-[#455B50]">
+                సర్పంచ్ / Sarpanch · కొకనారాయణపాలెం గ్రామ పంచాయతీ
               </div>
             </div>
           </footer>

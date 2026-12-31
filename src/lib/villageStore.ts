@@ -9,6 +9,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -18,8 +19,10 @@ import type {
   LedgerEntry,
   MeetingInput,
   MeetingRecord,
+  OfficialRepresentative,
   PortalData,
   ProblemReport,
+  RepresentativePrivateContact,
   ReviewItem,
   SchemeApplication,
   SchemeApplicationStatus,
@@ -27,6 +30,12 @@ import type {
   Ward,
   WorkItem,
 } from '../types/portal';
+import {
+  applyOfficialToMeta,
+  applyOfficialsToWards,
+  mergeRepresentativesWithDefaults,
+  OFFICIAL_REPRESENTATIVES,
+} from '../data/officialRepresentatives';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 export function maskHouseId(houseId: string): string {
@@ -70,6 +79,7 @@ export interface UnifiedVillageHandlers {
   onProblems?: (problems: ProblemReport[]) => void;
   onReviews?: (reviews: ReviewItem[]) => void;
   onSchemeApplications?: (apps: SchemeApplication[]) => void;
+  onRepresentatives?: (reps: OfficialRepresentative[]) => void;
 }
 
 // Subscribe to all unified village portal collections in real time
@@ -107,10 +117,44 @@ export function subscribeUnifiedVillageData(handlers: UnifiedVillageHandlers): (
                 pin: String(x.pin || ''),
                 households: Number(x.households || 0),
                 budget: Number(x.budget || 0),
+                photoURL: typeof x.photoURL === 'string' && x.photoURL ? x.photoURL : undefined,
               } as Ward;
             })
             .sort((a, b) => a.id - b.id);
-          handlers.onWards?.(list);
+          handlers.onWards?.(applyOfficialsToWards(list));
+        },
+        () => undefined
+      )
+    );
+  }
+
+  if (handlers.onRepresentatives) {
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'representatives'), limit(20)),
+        (snap) => {
+          if (snap.empty) return;
+          const list = snap.docs.map((d) => {
+            const x = d.data();
+            return {
+              id: String(x.id || d.id),
+              fullName: String(x.fullName || ''),
+              fullNameTe: String(x.fullNameTe || ''),
+              designation: String(x.designation || ''),
+              designationTe: String(x.designationTe || ''),
+              wardNumber: Number(x.wardNumber || 0),
+              photoURL: String(x.photoURL || ''),
+              role: x.role === 'sarpanch' ? 'sarpanch' : 'ward_member',
+              village: String(x.village || 'Kokanarayanapalem'),
+              mandal: String(x.mandal || 'Guduru Mandal'),
+              district: String(x.district || 'Krishna District'),
+              state: String(x.state || 'Andhra Pradesh'),
+              isActive: x.isActive !== false,
+              linkedUid: typeof x.linkedUid === 'string' ? x.linkedUid : '',
+              publicOfficePhone: typeof x.publicOfficePhone === 'string' ? x.publicOfficePhone : '',
+            } as OfficialRepresentative;
+          });
+          handlers.onRepresentatives?.(mergeRepresentativesWithDefaults(list));
         },
         () => undefined
       )
@@ -122,7 +166,6 @@ export function subscribeUnifiedVillageData(handlers: UnifiedVillageHandlers): (
       onSnapshot(
         query(collection(db, 'ledger'), limit(200)),
         (snap) => {
-          if (snap.empty) return;
           const list = snap.docs
             .map((d) => d.data() as LedgerEntry)
             .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -138,7 +181,6 @@ export function subscribeUnifiedVillageData(handlers: UnifiedVillageHandlers): (
       onSnapshot(
         query(collection(db, 'beneficiaries'), limit(200)),
         (snap) => {
-          if (snap.empty) return;
           const list = snap.docs
             .map((d) => d.data() as Beneficiary)
             .sort((a, b) => a.id.localeCompare(b.id));
@@ -154,7 +196,6 @@ export function subscribeUnifiedVillageData(handlers: UnifiedVillageHandlers): (
       onSnapshot(
         query(collection(db, 'disbursements'), limit(300)),
         (snap) => {
-          if (snap.empty) return;
           const list = snap.docs
             .map((d) => d.data() as Disbursement)
             .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -170,7 +211,6 @@ export function subscribeUnifiedVillageData(handlers: UnifiedVillageHandlers): (
       onSnapshot(
         query(collection(db, 'works'), limit(100)),
         (snap) => {
-          if (snap.empty) return;
           handlers.onWorks?.(snap.docs.map((d) => d.data() as WorkItem));
         },
         () => undefined
@@ -183,7 +223,6 @@ export function subscribeUnifiedVillageData(handlers: UnifiedVillageHandlers): (
       onSnapshot(
         query(collection(db, 'meetings'), limit(100)),
         (snap) => {
-          if (snap.empty) return;
           const list = snap.docs
             .map((d) => d.data() as MeetingRecord)
             .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -199,7 +238,6 @@ export function subscribeUnifiedVillageData(handlers: UnifiedVillageHandlers): (
       onSnapshot(
         query(collection(db, 'problems'), limit(150)),
         (snap) => {
-          if (snap.empty) return;
           const list = snap.docs
             .map((d) => d.data() as ProblemReport)
             .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -215,7 +253,6 @@ export function subscribeUnifiedVillageData(handlers: UnifiedVillageHandlers): (
       onSnapshot(
         query(collection(db, 'reviews'), limit(100)),
         (snap) => {
-          if (snap.empty) return;
           const list = snap.docs
             .map((d) => d.data() as ReviewItem)
             .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -246,31 +283,84 @@ export function subscribeUnifiedVillageData(handlers: UnifiedVillageHandlers): (
   };
 }
 
+export function subscribeSchemeApplications(
+  user: { uid: string; role: string } | null,
+  onData: (apps: SchemeApplication[]) => void
+): Unsubscribe {
+  if (!user) {
+    onData([]);
+    return () => undefined;
+  }
+  const isOfficial = ['admin', 'sarpanch', 'secretary'].includes(user.role);
+  const q = isOfficial
+    ? query(collection(db, 'scheme_applications'), limit(150))
+    : query(
+        collection(db, 'scheme_applications'),
+        where('applicantUid', '==', user.uid),
+        limit(100)
+      );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as SchemeApplication)
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      onData(list);
+    },
+    () => onData([])
+  );
+}
+
 // One-time migration: pushes portalSeed.json records into live Firestore collections
 export async function migratePortalSeedToFirestore(seed: PortalData): Promise<number> {
   const batch = writeBatch(db);
   let count = 0;
 
+  const officialMeta = applyOfficialToMeta(seed.meta);
   batch.set(doc(db, 'portal_meta', 'main'), {
-    village: seed.meta.village,
-    villageTe: seed.meta.villageTe,
-    openingBalance: seed.meta.openingBalance,
-    lastUpdated: seed.meta.lastUpdated,
+    village: officialMeta.village,
+    villageTe: officialMeta.villageTe,
+    openingBalance: officialMeta.openingBalance,
+    lastUpdated: officialMeta.lastUpdated,
     notice: seed.notice,
     noticeTe: seed.noticeTe,
     updatedAt: serverTimestamp(),
   });
   count++;
 
-  for (const w of seed.wards) {
+  for (const w of applyOfficialsToWards(seed.wards)) {
     batch.set(doc(db, 'wards', `ward_${w.id}`), {
       id: w.id,
       nameEn: w.name,
       nameTe: w.te,
       memberNameEn: w.member,
       memberNameTe: w.memberTe,
+      photoURL: w.photoURL || `/assets/representatives/ward-${w.id}.png`,
       households: w.households,
       budget: w.budget,
+      updatedAt: serverTimestamp(),
+    });
+    count++;
+  }
+
+  for (const rep of OFFICIAL_REPRESENTATIVES) {
+    batch.set(doc(db, 'representatives', rep.id), {
+      id: rep.id,
+      fullName: rep.fullName,
+      fullNameTe: rep.fullNameTe,
+      designation: rep.designation,
+      designationTe: rep.designationTe,
+      wardNumber: rep.wardNumber,
+      photoURL: rep.photoURL,
+      role: rep.role,
+      village: rep.village,
+      mandal: rep.mandal,
+      district: rep.district,
+      state: rep.state,
+      isActive: rep.isActive,
+      linkedUid: rep.linkedUid || '',
+      publicOfficePhone: rep.publicOfficePhone || '',
+      createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
     count++;
@@ -752,4 +842,136 @@ export async function saveBulkWardsToFirestore(wards: Ward[]): Promise<number> {
     throw handleFirestoreError(err, OperationType.WRITE, 'wards_bulk_import');
   }
 }
+
+export async function seedOfficialRepresentativesToFirestore(): Promise<number> {
+  const batch = writeBatch(db);
+  for (const rep of OFFICIAL_REPRESENTATIVES) {
+    batch.set(
+      doc(db, 'representatives', rep.id),
+      {
+        id: rep.id,
+        fullName: rep.fullName,
+        fullNameTe: rep.fullNameTe,
+        designation: rep.designation,
+        designationTe: rep.designationTe,
+        wardNumber: rep.wardNumber,
+        photoURL: rep.photoURL,
+        role: rep.role,
+        village: rep.village,
+        mandal: rep.mandal,
+        district: rep.district,
+        state: rep.state,
+        isActive: rep.isActive,
+        linkedUid: rep.linkedUid || '',
+        publicOfficePhone: rep.publicOfficePhone || '',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    if (rep.role === 'ward_member' && rep.wardNumber >= 1 && rep.wardNumber <= 8) {
+      batch.set(
+        doc(db, 'wards', `ward_${rep.wardNumber}`),
+        {
+          id: rep.wardNumber,
+          memberNameEn: rep.fullName,
+          memberNameTe: rep.fullNameTe,
+          photoURL: rep.photoURL,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+  }
+  try {
+    await batch.commit();
+    return OFFICIAL_REPRESENTATIVES.length;
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.WRITE, 'representatives');
+  }
+}
+
+export async function saveRepresentativeToFirestore(
+  rep: OfficialRepresentative
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'representatives', rep.id),
+      {
+        id: rep.id,
+        fullName: rep.fullName.slice(0, 140),
+        fullNameTe: (rep.fullNameTe || rep.fullName).slice(0, 160),
+        designation: rep.designation.slice(0, 140),
+        designationTe: (rep.designationTe || rep.designation).slice(0, 160),
+        wardNumber: Math.min(8, Math.max(0, Number(rep.wardNumber) || 0)),
+        photoURL: (rep.photoURL || '').slice(0, 1000),
+        role: rep.role === 'sarpanch' ? 'sarpanch' : 'ward_member',
+        village: (rep.village || 'Kokanarayanapalem').slice(0, 80),
+        mandal: (rep.mandal || 'Guduru Mandal').slice(0, 80),
+        district: (rep.district || 'Krishna District').slice(0, 80),
+        state: (rep.state || 'Andhra Pradesh').slice(0, 80),
+        isActive: rep.isActive !== false,
+        linkedUid: (rep.linkedUid || '').slice(0, 128),
+        publicOfficePhone: (rep.publicOfficePhone || '').slice(0, 24),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    if (rep.role === 'ward_member' && rep.wardNumber >= 1 && rep.wardNumber <= 8) {
+      batch.set(
+        doc(db, 'wards', `ward_${rep.wardNumber}`),
+        {
+          memberNameEn: rep.fullName.slice(0, 120),
+          memberNameTe: (rep.fullNameTe || rep.fullName).slice(0, 140),
+          photoURL: (rep.photoURL || '').slice(0, 1000),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+    await batch.commit();
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.UPDATE, `representatives/${rep.id}`);
+  }
+}
+
+export async function fetchAllRepresentativesPrivate(): Promise<Map<string, RepresentativePrivateContact>> {
+  const map = new Map<string, RepresentativePrivateContact>();
+  try {
+    const snap = await getDocs(query(collection(db, 'representatives_private'), limit(20)));
+    snap.forEach((d) => {
+      const x = d.data();
+      map.set(d.id, {
+        id: d.id,
+        verifiedPhone: typeof x.verifiedPhone === 'string' ? x.verifiedPhone : '',
+        verifiedEmail: typeof x.verifiedEmail === 'string' ? x.verifiedEmail : '',
+        notes: typeof x.notes === 'string' ? x.notes : '',
+      });
+    });
+  } catch {
+    // Non-admin viewers cannot read private contact records
+  }
+  return map;
+}
+
+export async function saveRepresentativePrivateContact(
+  contact: RepresentativePrivateContact
+): Promise<void> {
+  try {
+    await setDoc(
+      doc(db, 'representatives_private', contact.id),
+      {
+        id: contact.id,
+        verifiedPhone: (contact.verifiedPhone || '').slice(0, 24),
+        verifiedEmail: (contact.verifiedEmail || '').slice(0, 160),
+        notes: (contact.notes || '').slice(0, 300),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.WRITE, `representatives_private/${contact.id}`);
+  }
+}
+
 

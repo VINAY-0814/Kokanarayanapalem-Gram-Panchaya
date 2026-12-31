@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowLeft, Search, LogOut, Menu, X, Sparkles } from 'lucide-react';
+import { ArrowLeft, Search, LogOut, Menu, X, Sparkles, Contrast } from 'lucide-react';
 import type { Lang, SessionRole, TabId, TeFont, TextSize } from '../types/portal';
 import { PANCHAYAT_LOGO_SRC } from '../utils/portalHelpers';
 import type { ReactNode } from 'react';
@@ -13,10 +13,12 @@ interface NavbarProps {
   teFont: TeFont;
   textSize: TextSize;
   bigTileMode: boolean;
+  highContrast?: boolean;
   t: (key: string) => string;
   onSwitchTab: (tab: TabId) => void;
   onToggleLang: () => void;
   onToggleBigTileMode: () => void;
+  onToggleHighContrast?: () => void;
   onChangeTeFont: (font: TeFont) => void;
   onCycleTextSize: () => void;
   onLogout: () => void;
@@ -25,18 +27,25 @@ interface NavbarProps {
   smartUserLabel?: string;
 }
 
-const NAV_ITEMS: Array<{ id: TabId; labelKey: string; shortTe: string; shortEn: string }> = [
+const PRIMARY_SERVICES_NAV: Array<{ id: TabId; labelKey: string; shortTe: string; shortEn: string }> = [
   { id: 'home', labelKey: 'navHome', shortTe: 'హోమ్', shortEn: 'Home' },
   { id: 'funds', labelKey: 'navFunds', shortTe: 'నిధులు', shortEn: 'Funds' },
-  { id: 'scheme', labelKey: 'navScheme', shortTe: '₹3,000', shortEn: '₹3,000' },
-  { id: 'services', labelKey: 'navServices', shortTe: 'సేవలు', shortEn: 'Services' },
-  { id: 'wards', labelKey: 'navWards', shortTe: 'వార్డులు', shortEn: 'Wards' },
+  { id: 'scheme', labelKey: 'navScheme', shortTe: '₹3,000 పథకం', shortEn: '₹3,000 Scheme' },
+  { id: 'services', labelKey: 'navServices', shortTe: 'సర్టిఫికెట్లు & పన్ను', shortEn: 'Services & Tax' },
+  { id: 'community', labelKey: 'navCommunity', shortTe: 'గ్రామ హబ్', shortEn: 'Community Hub' },
+  { id: 'temples', labelKey: 'navTemples', shortTe: 'దేవాలయాలు', shortEn: 'Temples' },
+];
+
+const GOVERNANCE_NAV: Array<{ id: TabId; labelKey: string; shortTe: string; shortEn: string }> = [
+  { id: 'wards', labelKey: 'navWards', shortTe: 'వార్డులు & పనులు', shortEn: 'Wards & Works' },
   { id: 'problems', labelKey: 'navProblems', shortTe: 'సమస్యలు', shortEn: 'Problems' },
+  { id: 'meetings', labelKey: 'navMeetings', shortTe: 'గ్రామ సభలు', shortEn: 'Meetings' },
   { id: 'dashboard', labelKey: 'navDashboard', shortTe: 'డ్యాష్‌బోర్డ్', shortEn: 'Dashboard' },
-  { id: 'meetings', labelKey: 'navMeetings', shortTe: 'సభలు', shortEn: 'Meetings' },
-  { id: 'downloads', labelKey: 'navDownloads', shortTe: 'CSV', shortEn: 'Downloads' },
+  { id: 'downloads', labelKey: 'navDownloads', shortTe: 'నివేదికలు & CSV', shortEn: 'Reports & CSV' },
   { id: 'settings', labelKey: 'navSettings', shortTe: 'సెట్టింగ్‌లు', shortEn: 'Settings' },
 ];
+
+const NAV_ITEMS = [...PRIMARY_SERVICES_NAV, ...GOVERNANCE_NAV];
 
 export function Navbar({
   lang,
@@ -46,10 +55,12 @@ export function Navbar({
   teFont,
   textSize,
   bigTileMode,
+  highContrast = false,
   t,
   onSwitchTab,
   onToggleLang,
   onToggleBigTileMode,
+  onToggleHighContrast,
   onChangeTeFont,
   onCycleTextSize,
   onLogout,
@@ -76,6 +87,18 @@ export function Navbar({
       sub: isTe
         ? 'ఆన్‌లైన్ ధృవీకరణ పత్రాల ట్రాకింగ్, ఇంటి/నీటి పన్ను రసీదులు & ప్రింటబుల్ రసీదులు'
         : 'Online certificate requests, tracking, house & water tax offline receipt logs, and printable bilingual receipts',
+    },
+    community: {
+      title: isTe ? 'గ్రామస్తుల హబ్, సూచనలు & అత్యవసర సేవలు' : 'Community Hub, Suggestions & Emergency Directory',
+      sub: isTe
+        ? 'వ్యక్తిగత డ్యాష్‌బోర్డ్, గ్రామ అభివృద్ధి సూచనల ఓటింగ్, ప్రజా ఆస్తుల రిజిస్టర్ & ధృవీకరించిన అత్యవసర నంబర్లు'
+        : 'Personal dashboard, village suggestions with voting, public asset register, and verified emergency helplines',
+    },
+    temples: {
+      title: isTe ? 'దేవాలయాల నిర్వహణ & పారదర్శకత' : 'Temple Management & Transparency',
+      sub: isTe
+        ? 'శివాలయం, శ్రీ రామాలయం & శ్రీ ఆంజనేయ స్వామి ఆలయాల విడి విడి ఆర్థిక లెక్కలు, విరాళాలు, నిర్వహణ & ఉత్సవాలు'
+        : 'Independent finances, donations, expenses, maintenance, committees & festivals for Shivalayam, Ramalayam & Sri Anjaneya Swamy Temple',
     },
     wards: { title: t('wardsTitle'), sub: t('wardsSub') },
     problems: { title: t('problemsTitle'), sub: t('problemsSub') },
@@ -167,6 +190,22 @@ export function Navbar({
               <Sparkles className="w-3 h-3" />
               <span>{isTe ? 'సరళ మోడ్' : 'Easy'}</span>
             </button>
+            {onToggleHighContrast && (
+              <button
+                type="button"
+                onClick={onToggleHighContrast}
+                title={isTe ? 'హై-కాంట్రాస్ట్ మోడ్' : 'High-Contrast Mode'}
+                aria-pressed={highContrast}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                  highContrast
+                    ? 'bg-black text-white border-black'
+                    : 'bg-white text-[#162E21] border-[#D4DAC9] hover:border-[#162E21]'
+                }`}
+              >
+                <Contrast className="w-3 h-3" />
+                <span className="hidden md:inline">{isTe ? 'కాంట్రాస్ట్' : 'Contrast'}</span>
+              </button>
+            )}
             <PWAInstallButton lang={lang} variant="compact" />
             <button
               type="button"
@@ -179,11 +218,11 @@ export function Navbar({
         </div>
       </div>
 
-      {/* Main Sticky Header — Clean 3-Zone Contract */}
+      {/* Main Sticky Header — Clean Brand Row + Two-Row Desktop Navigation */}
       <header className="no-print sticky top-0 z-30 bg-[#FAF9F3]/95 backdrop-blur-md border-b border-[#DFE3D5]">
         <div className="tricolor-rule" aria-hidden="true" />
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 lg:gap-8">
-          {/* Zone 1: Brand Mark + Single-Line Wordmark */}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+          {/* Zone 1: Brand Mark + Wordmark */}
           <button
             type="button"
             onClick={() => {
@@ -195,51 +234,31 @@ export function Navbar({
             <img
               src={PANCHAYAT_LOGO_SRC}
               alt="Kokanarayanapalem Gram Panchayat emblem"
-              className="w-10 h-10 rounded-full object-cover border border-[#DFE3D5] bg-white shrink-0"
+              className="w-9 h-9 rounded-full object-cover border border-[#DFE3D5] bg-white shrink-0"
             />
-            <span className="font-display text-sm sm:text-base lg:text-lg font-bold tracking-tight text-[#1B6B3A] whitespace-nowrap">
-              {isTe ? 'కొకనారాయణపాలెం' : 'Kokanarayanapalem'}
-            </span>
+            <div className="leading-tight">
+              <span className="font-display text-sm sm:text-base lg:text-lg font-bold tracking-tight text-[#1B6B3A] block whitespace-nowrap">
+                {isTe ? 'కొకనారాయణపాలెం గ్రామ పంచాయతీ' : 'Kokanarayanapalem Gram Panchayat'}
+              </span>
+              <span className="hidden sm:block text-[10px] font-medium text-[#556A5F]">
+                {isTe ? 'గూడూరు మండలం · కృష్ణా జిల్లా' : 'Guduru Mandal · Krishna District, AP'}
+              </span>
+            </div>
           </button>
 
-          {/* Zone 2: Clean Single-Line Navigation Links */}
-          <nav
-            className="hidden lg:flex items-center gap-5 xl:gap-6 text-sm font-medium text-[#3E5549] overflow-x-auto no-scrollbar"
-            aria-label="Primary navigation"
-          >
-            {NAV_ITEMS.map((item) => {
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSwitchTab(item.id)}
-                  className={`relative py-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                    active
-                      ? 'text-[#1B6B3A] font-semibold'
-                      : 'text-[#3E5549] hover:text-[#162E21]'
-                  }`}
-                >
-                  {isTe ? item.shortTe : item.shortEn}
-                  {active && (
-                    <span
-                      className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#D97724] rounded-full"
-                      aria-hidden="true"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Zone 3: Notification Bell + Single Primary Action + Mobile Drawer Toggle */}
+          {/* Zone 2: Notification Bell + Auth Action + Mobile Drawer Toggle */}
           <div className="flex items-center gap-2 shrink-0">
+            {smartUserLabel && (
+              <span className="hidden md:inline-flex items-center px-2.5 py-1 rounded-lg bg-[#EFF5EA] border border-[#CFE0C7] text-[11px] font-semibold text-[#1B6B3A] whitespace-nowrap">
+                {smartUserLabel}
+              </span>
+            )}
             {notificationBell}
             {sessionVerified || smartUserLabel ? (
               <button
                 type="button"
                 onClick={onLogout}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-[#A62B22]/30 text-[#A62B22] bg-white hover:bg-[#FCEBE9] transition cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#A62B22]/30 text-[#A62B22] bg-white hover:bg-[#FCEBE9] transition cursor-pointer whitespace-nowrap"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>{isTe ? 'లాగ్ అవుట్' : 'Sign Out'}</span>
@@ -248,7 +267,7 @@ export function Navbar({
               <button
                 type="button"
                 onClick={() => onSwitchTab('login-public')}
-                className="px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold text-white bg-[#1B6B3A] hover:bg-[#14532D] transition cursor-pointer whitespace-nowrap"
+                className="px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-white bg-[#1B6B3A] hover:bg-[#14532D] transition cursor-pointer whitespace-nowrap"
               >
                 {isTe ? 'సైన్ ఇన్' : 'Sign In'}
               </button>
@@ -263,6 +282,78 @@ export function Navbar({
             </button>
           </div>
         </div>
+
+        {/* Two Clean Desktop Navigation Rows (Zero Horizontal Scroll) */}
+        <nav
+          className="hidden lg:block border-t border-[#E6E9DC] bg-[#F7F5EC]/90"
+          aria-label="Primary navigation"
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 divide-y divide-[#EBEEE3]">
+            {/* Row 1: Village Services & Public Transparency */}
+            <div className="flex items-center gap-6 py-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#667B70] w-24 shrink-0">
+                {isTe ? 'గ్రామ సేవలు' : 'Services'}
+              </span>
+              <div className="flex items-center gap-6 flex-wrap">
+                {PRIMARY_SERVICES_NAV.map((item) => {
+                  const active = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSwitchTab(item.id)}
+                      className={`relative py-1 text-[13px] whitespace-nowrap cursor-pointer transition-colors ${
+                        active
+                          ? 'text-[#1B6B3A] font-bold'
+                          : 'text-[#334A3E] hover:text-[#162E21] font-medium'
+                      }`}
+                    >
+                      {isTe ? item.shortTe : item.shortEn}
+                      {active && (
+                        <span
+                          className="absolute -bottom-1.5 left-0 right-0 h-0.5 bg-[#D97724] rounded-full"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Row 2: Governance, Tracking & Records */}
+            <div className="flex items-center gap-6 py-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#667B70] w-24 shrink-0">
+                {isTe ? 'గ్రామ పాలన' : 'Governance'}
+              </span>
+              <div className="flex items-center gap-6 flex-wrap">
+                {GOVERNANCE_NAV.map((item) => {
+                  const active = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSwitchTab(item.id)}
+                      className={`relative py-1 text-[13px] whitespace-nowrap cursor-pointer transition-colors ${
+                        active
+                          ? 'text-[#1B6B3A] font-bold'
+                          : 'text-[#334A3E] hover:text-[#162E21] font-medium'
+                      }`}
+                    >
+                      {isTe ? item.shortTe : item.shortEn}
+                      {active && (
+                        <span
+                          className="absolute -bottom-1.5 left-0 right-0 h-0.5 bg-[#D97724] rounded-full"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </nav>
 
         {/* Mobile Navigation Menu */}
         {mobileMenuOpen && (

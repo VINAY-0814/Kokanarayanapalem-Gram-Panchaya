@@ -23,6 +23,7 @@ import type {
   DuplicateAuditResult,
   FinancialsSummary,
   Lang,
+  OfficialRepresentative,
   PortalData,
   PushService,
   SessionRole,
@@ -34,7 +35,10 @@ import {
   getWardColor,
 } from '../utils/portalHelpers';
 import { readAloudText } from '../lib/smartData';
+import type { TempleEvent, TempleId, TempleProfile } from '../types/temple';
 import { ServiceIcon } from './ServiceIcon';
+import { VillageRepresentativesSection } from './VillageRepresentativesSection';
+import { HomeTemplesSection } from './HomeTemplesSection';
 
 interface HomePageProps {
   lang: Lang;
@@ -54,6 +58,11 @@ interface HomePageProps {
   bigTileMode: boolean;
   onToggleBigTileMode: () => void;
   onShareNotice: () => void;
+  representatives?: OfficialRepresentative[];
+  onSelectWard?: (wardNumber: number) => void;
+  temples?: TempleProfile[];
+  templeEvents?: TempleEvent[];
+  onOpenTemple?: (templeId: TempleId) => void;
 }
 
 export function HomePage({
@@ -74,6 +83,11 @@ export function HomePage({
   bigTileMode,
   onToggleBigTileMode,
   onShareNotice,
+  representatives,
+  onSelectWard,
+  temples,
+  templeEvents,
+  onOpenTemple,
 }: HomePageProps) {
   const isTe = lang === 'te';
   const isSarpanch = sessionVerified && role.type === 'sarpanch';
@@ -668,6 +682,23 @@ export function HomePage({
           </div>
         </div>
       </section>
+
+      {/* OFFICIAL VILLAGE REPRESENTATIVES — Sarpanch & All 8 Ward Members */}
+      <VillageRepresentativesSection
+        lang={lang}
+        representatives={representatives}
+        wards={data.wards}
+        onSelectWard={onSelectWard || (() => onSwitchTab('wards'))}
+      />
+
+      {/* OUR VILLAGE TEMPLES — Independent profiles & transparency overview */}
+      <HomeTemplesSection
+        lang={lang}
+        temples={temples}
+        events={templeEvents}
+        onOpenTemple={(tid) => (onOpenTemple ? onOpenTemple(tid) : onSwitchTab('temples'))}
+        onOpenAllTemples={() => onSwitchTab('temples')}
+      />
 
       {/* BAND 3: QUICK ACCESS SECTION CARDS */}
       <section className="w-full py-12 px-4 sm:px-6 bg-white border-b border-[#DFE3D5]">

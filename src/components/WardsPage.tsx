@@ -9,14 +9,15 @@ import type {
 } from '../types/portal';
 import {
   canEditWard,
-  compressImage,
   downloadWardsCSV,
   downloadWorksCSV,
   fmtINR,
   getWardColor,
 } from '../utils/portalHelpers';
+import { getRepresentativePhotoUrl } from '../data/officialRepresentatives';
 import { uploadMediaFile } from '../lib/smartApi';
 import { Modal } from './Modal';
+import { RepresentativeAvatar } from './RepresentativeAvatar';
 import { WardQRPostersModal } from './WardQRPostersModal';
 
 interface WardsPageProps {
@@ -25,7 +26,6 @@ interface WardsPageProps {
   financials: FinancialsSummary;
   role: SessionRole;
   sessionVerified: boolean;
-  isDemoSandbox?: boolean;
   onAddWork: (w: WorkItem) => void;
   onUpdateWork: (
     id: string,
@@ -45,7 +45,6 @@ export function WardsPage({
   financials,
   role,
   sessionVerified,
-  isDemoSandbox = false,
   onAddWork,
   onUpdateWork,
   onZoomPhoto,
@@ -125,16 +124,6 @@ export function WardsPage({
     setUploadingWorkPhoto(true);
     setUError('');
     try {
-      if (isDemoSandbox) {
-        const preview = await compressImage(file, 800, 0.72);
-        if (slot === 'before') setUBeforePhoto(preview);
-        else setUAfterPhoto(preview);
-        onToast(
-          isTe ? 'డెమో సాండ్‌బాక్స్‌లో ఫోటో జోడించబడింది (లోకల్ మాత్రమే).' : 'Photo attached locally in Demo Sandbox.',
-          'success'
-        );
-        return;
-      }
       const up = await uploadMediaFile(file, file.name || `work_${slot}.jpg`, 'image');
       if (slot === 'before') setUBeforePhoto(up.url);
       else setUAfterPhoto(up.url);
@@ -246,11 +235,22 @@ export function WardsPage({
                   {w.households} {isTe ? 'ఇళ్లు' : 'homes'}
                 </span>
               </div>
-              <div className="text-sm font-bold text-[#162E21] mt-1">
-                {isTe ? w.te : w.name}
-              </div>
-              <div className="text-xs text-[#455B50] mt-0.5 truncate">
-                {isTe ? w.memberTe : w.member}
+              <div className="flex items-center gap-3 mt-1.5">
+                <RepresentativeAvatar
+                  src={w.photoURL || getRepresentativePhotoUrl(w.id)}
+                  name={w.member}
+                  alt={isTe ? `${w.memberTe} - వార్డు ${w.id} సభ్యులు` : `${w.member} - Ward ${w.id} Member`}
+                  size="md"
+                  ringColor={color}
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-[#162E21] truncate">
+                    {isTe ? w.te : w.name}
+                  </div>
+                  <div className="text-xs text-[#455B50] font-medium truncate">
+                    {isTe ? w.memberTe : w.member}
+                  </div>
+                </div>
               </div>
               <div className="mt-3 pt-2.5 border-t border-[#EBEEE4] flex items-center justify-between text-[11px]">
                 <span className="tabular-nums font-semibold text-[#162E21]">{fmtINR(spent)}</span>
@@ -269,25 +269,40 @@ export function WardsPage({
         style={{ borderColor: swColor }}
       >
         <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#DFE3D5]">
-          <div>
-            <div className="text-xs font-bold" style={{ color: swColor }}>
-              {isTe ? `వార్డు ${sw.id} పూర్తి వివరాలు` : `Ward ${sw.id} Detail Panel`}
-            </div>
-            <h3 className="text-2xl font-bold text-[#162E21] mt-0.5">
-              {isTe ? sw.te : sw.name}
-            </h3>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#455B50] mt-2">
-              <span className="inline-flex items-center gap-1 font-medium">
-                <Users className="w-3.5 h-3.5" />
-                {isTe ? sw.memberTe : sw.member}
-              </span>
-              <span className="inline-flex items-center gap-1 tabular-nums">
-                <Phone className="w-3.5 h-3.5" />
-                {sw.phone}
-              </span>
-              <span className="tabular-nums">
-                {sw.households} {isTe ? 'ఇళ్లు' : 'households'}
-              </span>
+          <div className="flex items-start gap-4">
+            <RepresentativeAvatar
+              src={sw.photoURL || getRepresentativePhotoUrl(sw.id)}
+              name={sw.member}
+              alt={isTe ? `${sw.memberTe} - వార్డు ${sw.id} సభ్యులు` : `${sw.member} - Ward ${sw.id} Member`}
+              size="xl"
+              ringColor={swColor}
+              className="border-[3px]"
+            />
+            <div>
+              <div className="text-xs font-bold" style={{ color: swColor }}>
+                {isTe ? `వార్డు ${sw.id} పూర్తి వివరాలు` : `Ward ${sw.id} Detail Panel`}
+              </div>
+              <h3 className="text-2xl font-bold text-[#162E21] mt-0.5">
+                {isTe ? sw.te : sw.name}
+              </h3>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#455B50] mt-2">
+                <span className="inline-flex items-center gap-1 font-bold text-[#162E21]">
+                  <Users className="w-3.5 h-3.5 text-[#1B6B3A]" />
+                  {isTe ? `${sw.memberTe} (${sw.member})` : `${sw.member} (${sw.memberTe})`}
+                </span>
+                {sw.phone && sw.phone.replace(/\D/g, '').length >= 8 && (
+                  <a
+                    href={`tel:${sw.phone.replace(/[^\d+]/g, '')}`}
+                    className="inline-flex items-center gap-1 tabular-nums text-[#1B6B3A] font-semibold hover:underline"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    {sw.phone}
+                  </a>
+                )}
+                <span className="tabular-nums">
+                  {sw.households} {isTe ? 'ఇళ్లు' : 'households'}
+                </span>
+              </div>
             </div>
           </div>
 

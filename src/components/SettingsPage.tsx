@@ -12,17 +12,21 @@ import type {
 import type { SmartAnnouncement, SmartUserProfile } from '../lib/firestoreService';
 import { Modal } from './Modal';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ReadAloudButton } from './ReadAloudButton';
+import { LaunchChecklistCard } from './LaunchChecklistCard';
 
 interface SettingsPageProps {
   lang: Lang;
   teFont: TeFont;
   textSize: TextSize;
+  highContrast?: boolean;
   data: PortalData;
   role: SessionRole;
   sessionVerified: boolean;
   smartUser: SmartUserProfile | null;
   smartAnnouncements: SmartAnnouncement[];
   onToggleLang: () => void;
+  onToggleHighContrast?: () => void;
   onChangeTeFont: (f: TeFont) => void;
   onChangeTextSize: (s: TextSize) => void;
   onAddAnnouncement: (a: Announcement) => void;
@@ -37,12 +41,14 @@ export function SettingsPage({
   lang,
   teFont,
   textSize,
+  highContrast = false,
   data,
   role,
   sessionVerified,
   smartUser,
   smartAnnouncements,
   onToggleLang,
+  onToggleHighContrast,
   onChangeTeFont,
   onChangeTextSize,
   onAddAnnouncement,
@@ -53,10 +59,11 @@ export function SettingsPage({
   onToast,
 }: SettingsPageProps) {
   const isTe = lang === 'te';
-  const isOfficial =
-    (sessionVerified && role.type === 'sarpanch') ||
-    Boolean(smartUser && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role));
-  const canPost = sessionVerified && (role.type === 'sarpanch' || role.type === 'ward');
+  const isOfficial = Boolean(
+    smartUser && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role)
+  );
+  const canPost =
+    isOfficial || Boolean(smartUser && smartUser.role === 'ward_member');
 
   const [showAddAnn, setShowAddAnn] = useState(false);
   const [aTitle, setATitle] = useState('');
@@ -170,6 +177,28 @@ export function SettingsPage({
               ))}
             </div>
           </div>
+
+          {onToggleHighContrast && (
+            <div className="space-y-2 pt-2 border-t border-[#EBEEE4]">
+              <div className="text-xs font-semibold text-[#455B50]">
+                {isTe ? 'హై-కాంట్రాస్ట్ మోడ్ (ఎండలో స్పష్టమైన చూపు కోసం)' : 'High-Contrast Accessibility Mode'}
+              </div>
+              <button
+                type="button"
+                onClick={onToggleHighContrast}
+                aria-pressed={highContrast}
+                className={`px-4 py-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                  highContrast
+                    ? 'bg-black text-white border-black'
+                    : 'bg-[#FAF9F3] border-[#DFE3D5] text-[#162E21] hover:border-[#162E21]'
+                }`}
+              >
+                {highContrast
+                  ? isTe ? 'హై-కాంట్రాస్ట్: ఆన్' : 'High-Contrast: ON'
+                  : isTe ? 'హై-కాంట్రాస్ట్: ఆఫ్' : 'High-Contrast: OFF'}
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Account & Data Management */}
@@ -267,6 +296,15 @@ export function SettingsPage({
         </section>
       </div>
 
+      {/* Bilingual Launch Readiness Checklist (Officials Only) */}
+      {isOfficial && smartUser && (
+        <LaunchChecklistCard
+          lang={lang}
+          smartUser={smartUser}
+          onSwitchTab={onSwitchTab}
+        />
+      )}
+
       {/* Unified Live Announcements View */}
       <section className="bg-white border border-[#DFE3D5] rounded-2xl overflow-hidden">
         <div className="px-5 py-4 bg-[#FAF9F3] border-b border-[#DFE3D5] flex flex-wrap items-center justify-between gap-3">
@@ -297,7 +335,7 @@ export function SettingsPage({
           {smartAnnouncements.length > 0 &&
             smartAnnouncements.map((a) => (
               <article key={`live-${a.id}`} className="p-5 flex items-start justify-between gap-4 bg-[#EFF5EA]/35">
-                <div className="space-y-1">
+                <div className="space-y-1 flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-semibold text-[#1B6B3A]">{isTe ? 'లైవ్ ప్రకటన' : 'Live Synced'}</span>
                     <span aria-hidden="true">·</span>
@@ -314,11 +352,22 @@ export function SettingsPage({
                     {isTe ? a.bodyTe || a.bodyEn : a.bodyEn || a.bodyTe}
                   </p>
                 </div>
+                <ReadAloudButton
+                  lang={lang}
+                  text={
+                    isTe
+                      ? `${a.titleTe || a.titleEn}. ${a.bodyTe || a.bodyEn}`
+                      : `${a.titleEn || a.titleTe}. ${a.bodyEn || a.bodyTe}`
+                  }
+                  labelTe="వినండి"
+                  labelEn="Listen"
+                  onError={(m) => onToast(m, 'info')}
+                />
               </article>
             ))}
           {data.announcements.map((a) => (
             <article key={a.id} className="p-5 flex items-start justify-between gap-4">
-              <div className="space-y-1">
+              <div className="space-y-1 flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="font-mono text-[#667B70]">{a.date}</span>
                   <span aria-hidden="true">·</span>
@@ -335,16 +384,29 @@ export function SettingsPage({
                   {isTe ? a.bodyTe || a.body : a.body}
                 </p>
               </div>
-              {role.type === 'sarpanch' && sessionVerified && (
-                <button
-                  type="button"
-                  onClick={() => onDeleteAnnouncement(a.id)}
-                  aria-label="Delete announcement"
-                  className="p-2 rounded-lg text-[#A62B22] hover:bg-[#FCEBE9] transition cursor-pointer shrink-0"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              )}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <ReadAloudButton
+                  lang={lang}
+                  text={
+                    isTe
+                      ? `${a.titleTe || a.title}. ${a.bodyTe || a.body}`
+                      : `${a.title}. ${a.body}`
+                  }
+                  labelTe="వినండి"
+                  labelEn="Listen"
+                  onError={(m) => onToast(m, 'info')}
+                />
+                {isOfficial && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteAnnouncement(a.id)}
+                    aria-label="Delete announcement"
+                    className="p-2 rounded-lg text-[#A62B22] hover:bg-[#FCEBE9] transition cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </article>
           ))}
         </div>

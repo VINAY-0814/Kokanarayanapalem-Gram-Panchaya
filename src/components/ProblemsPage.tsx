@@ -4,7 +4,6 @@ import type { Lang, PortalData, ProblemReport, SessionRole } from '../types/port
 import {
   WORK_PHOTOS,
   canEditWard,
-  compressImage,
   downloadProblemsCSV,
   getWardColor,
 } from '../utils/portalHelpers';
@@ -19,7 +18,6 @@ interface ProblemsPageProps {
   data: PortalData;
   role: SessionRole;
   sessionVerified: boolean;
-  isDemoSandbox?: boolean;
   openReportSignal: number;
   onConsumeReportSignal: () => void;
   onAddProblem: (p: ProblemReport) => void;
@@ -40,7 +38,6 @@ export function ProblemsPage({
   data,
   role,
   sessionVerified,
-  isDemoSandbox = false,
   openReportSignal,
   onConsumeReportSignal,
   onAddProblem,
@@ -102,16 +99,6 @@ export function ProblemsPage({
     setUploadingPhoto(true);
     setResError('');
     try {
-      if (isDemoSandbox) {
-        const preview = await compressImage(file, 800, 0.72);
-        if (target === 'report') setRPhoto(preview);
-        else setResPhoto(preview);
-        onToast(
-          isTe ? 'డెమో సాండ్‌బాక్స్‌లో ఫోటో జోడించబడింది (లోకల్ మాత్రమే).' : 'Photo attached locally in Demo Sandbox.',
-          'success'
-        );
-        return;
-      }
       const uploaded = await uploadMediaFile(file, file.name || 'problem.jpg', 'image');
       if (target === 'report') setRPhoto(uploaded.url);
       else setResPhoto(uploaded.url);
@@ -305,7 +292,7 @@ export function ProblemsPage({
                     <span>
                       {isTe ? p.reporterTe || p.reporter : p.reporter} · {p.date}
                     </span>
-                    {canEditWard(role, sessionVerified || isDemoSandbox, p.ward) && (
+                    {canEditWard(role, sessionVerified, p.ward) && (
                       <button
                         type="button"
                         onClick={() => {

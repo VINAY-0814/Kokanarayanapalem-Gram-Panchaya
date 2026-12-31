@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { Phone, Clock, X, Camera } from 'lucide-react';
 import portalSeed from './data/portalSeed.json';
@@ -10,6 +10,7 @@ import type {
   LedgerEntry,
   MeetingInput,
   MeetingRecord,
+  OfficialRepresentative,
   PortalData,
   ProblemReport,
   PushService,
@@ -22,6 +23,11 @@ import type {
   ToastItem,
   WorkItem,
 } from './types/portal';
+import {
+  applyOfficialToMeta,
+  applyOfficialsToWards,
+  OFFICIAL_REPRESENTATIVES,
+} from './data/officialRepresentatives';
 import {
   computeFinancials,
   downloadLedgerCSV,
@@ -36,7 +42,6 @@ import {
 } from './lib/firebase';
 import {
   ensureUserProfile,
-  isComplaintOverdue,
   markNotificationRead,
   runAutoSlaEscalation,
   submitRoutedComplaint,
@@ -69,6 +74,7 @@ import {
   saveReviewToFirestore,
   saveWorkToFirestore,
   submitSchemeApplicationToFirestore,
+  subscribeSchemeApplications,
   subscribeUnifiedVillageData,
   updateMeetingMinutesInFirestore,
   updateProblemInFirestore,
@@ -82,14 +88,6 @@ import {
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { HomePage } from './components/HomePage';
-import { FundsPage } from './components/FundsPage';
-import { SchemePage } from './components/SchemePage';
-import { WardsPage } from './components/WardsPage';
-import { ProblemsPage } from './components/ProblemsPage';
-import { MeetingsPage } from './components/MeetingsPage';
-import { DownloadsPage } from './components/DownloadsPage';
-import { SettingsPage } from './components/SettingsPage';
-import { LoginView } from './components/LoginView';
 import { Modal } from './components/Modal';
 import { ToastContainer } from './components/Toast';
 import { ServiceIcon } from './components/ServiceIcon';
@@ -97,12 +95,27 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { NotificationCenter } from './components/NotificationCenter';
 import { VoiceComplaintModal } from './components/VoiceComplaintModal';
 import { VoiceAssistantDrawer } from './components/VoiceAssistantDrawer';
-import { RoleDashboards } from './components/RoleDashboards';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { WardQRPostersModal } from './components/WardQRPostersModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { WhatsAppShareModal, type ShareCardData } from './components/WhatsAppShareModal';
-import { ServicesReceiptsPage } from './components/ServicesReceiptsPage';
+import { OFFICIAL_TEMPLES } from './data/officialTemples';
+import { subscribeTempleEvents, subscribeTemples } from './lib/templeStore';
+import type { TempleEvent, TempleId, TempleProfile } from './types/temple';
+
+// Code-split heavy route modules so mobile first paint stays fast on slow rural networks
+const FundsPage = lazy(() => import('./components/FundsPage').then((m) => ({ default: m.FundsPage })));
+const SchemePage = lazy(() => import('./components/SchemePage').then((m) => ({ default: m.SchemePage })));
+const ServicesReceiptsPage = lazy(() => import('./components/ServicesReceiptsPage').then((m) => ({ default: m.ServicesReceiptsPage })));
+const CommunityHubPage = lazy(() => import('./components/CommunityHubPage').then((m) => ({ default: m.CommunityHubPage })));
+const TemplesPage = lazy(() => import('./components/TemplesPage').then((m) => ({ default: m.TemplesPage })));
+const WardsPage = lazy(() => import('./components/WardsPage').then((m) => ({ default: m.WardsPage })));
+const ProblemsPage = lazy(() => import('./components/ProblemsPage').then((m) => ({ default: m.ProblemsPage })));
+const MeetingsPage = lazy(() => import('./components/MeetingsPage').then((m) => ({ default: m.MeetingsPage })));
+const DownloadsPage = lazy(() => import('./components/DownloadsPage').then((m) => ({ default: m.DownloadsPage })));
+const SettingsPage = lazy(() => import('./components/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const LoginView = lazy(() => import('./components/LoginView').then((m) => ({ default: m.LoginView })));
+const RoleDashboards = lazy(() => import('./components/RoleDashboards').then((m) => ({ default: m.RoleDashboards })));
 
 const STORAGE_KEY = 'kokanarayanapalem_gp_portal_react_v1';
 const SESSION_KEY = 'kokanarayanapalem_gp_session_v1';
@@ -112,6 +125,8 @@ const VALID_TABS: TabId[] = [
   'funds',
   'scheme',
   'services',
+  'community',
+  'temples',
   'wards',
   'problems',
   'dashboard',
@@ -127,25 +142,51 @@ function cloneSeed(): PortalData {
   return JSON.parse(JSON.stringify(portalSeed.defaultData)) as PortalData;
 }
 
+const LEGACY_DUMMY_ID_RE = /^(INC-2026-00[1-4]|EXP-2026-10[1-8]|BEN-00[1-9]|MTG-2026-01[1-3]|REV-[1-3]|ANN-00[1-3]|PRB-2026-00[1-3]|WRK-2026-00[1-4])$/;
+
+function sanitizePortalOfficials(raw: PortalData): PortalData {
+  const cleanLedger = (raw.ledger || []).filter((x) => !LEGACY_DUMMY_ID_RE.test(x.id));
+  const cleanBen = (raw.beneficiaries || []).filter((x) => !LEGACY_DUMMY_ID_RE.test(x.id));
+  const cleanWorks = (raw.works || []).filter((x) => !LEGACY_DUMMY_ID_RE.test(x.id));
+  const cleanMeetings = (raw.meetings || []).filter((x) => !LEGACY_DUMMY_ID_RE.test(x.id));
+  const cleanProblems = (raw.problems || []).filter((x) => !LEGACY_DUMMY_ID_RE.test(x.id));
+  const cleanReviews = (raw.reviews || []).filter((x) => !LEGACY_DUMMY_ID_RE.test(x.id));
+  const cleanAnns = (raw.announcements || []).filter((x) => !LEGACY_DUMMY_ID_RE.test(x.id));
+  const hadLegacyDummy = cleanLedger.length !== (raw.ledger || []).length || cleanBen.length !== (raw.beneficiaries || []).length;
+  return {
+    ...raw,
+    meta: applyOfficialToMeta({
+      ...raw.meta,
+      openingBalance: hadLegacyDummy ? 0 : (raw.meta?.openingBalance ?? 0),
+    }),
+    wards: applyOfficialsToWards(raw.wards),
+    ledger: cleanLedger,
+    beneficiaries: cleanBen,
+    disbursements: hadLegacyDummy ? [] : (raw.disbursements || []),
+    works: cleanWorks,
+    meetings: cleanMeetings,
+    problems: cleanProblems,
+    reviews: cleanReviews,
+    announcements: cleanAnns,
+  };
+}
+
 function loadInitialData(): PortalData {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw) as PortalData;
+    if (raw) return sanitizePortalOfficials(JSON.parse(raw) as PortalData);
   } catch {
     // ignore storage errors
   }
-  return cloneSeed();
+  return sanitizePortalOfficials(cloneSeed());
 }
 
 function loadInitialSession(): { verified: boolean; role: SessionRole } {
+  // Never trust localStorage for authenticated/official UI state; Firebase Auth is the single source of truth.
   try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as { role: SessionRole };
-      if (parsed?.role) return { verified: true, role: parsed.role };
-    }
+    localStorage.removeItem(SESSION_KEY);
   } catch {
-    // ignore
+    // ignore storage errors
   }
   return {
     verified: false,
@@ -159,10 +200,10 @@ export default function App() {
   const [textSize, setTextSize] = useState<TextSize>('md');
   const [tab, setTab] = useState<TabId>('home');
   const [data, setData] = useState<PortalData>(loadInitialData);
+  const [representatives, setRepresentatives] = useState<OfficialRepresentative[]>(OFFICIAL_REPRESENTATIVES);
   const initialSession = useMemo(() => loadInitialSession(), []);
   const [sessionVerified, setSessionVerified] = useState(initialSession.verified);
   const [role, setRole] = useState<SessionRole>(initialSession.role);
-  const [demoPreviewRole, setDemoPreviewRole] = useState<SessionRole | null>(null);
   const [fundsSearch, setFundsSearch] = useState('');
   const [openReportSignal, setOpenReportSignal] = useState(0);
 
@@ -176,6 +217,13 @@ export default function App() {
   const [bigTileMode, setBigTileMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('knp_big_tile_mode') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [highContrast, setHighContrast] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('knp_high_contrast') === '1';
     } catch {
       return false;
     }
@@ -196,8 +244,19 @@ export default function App() {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [focusComplaintId, setFocusComplaintId] = useState<string | null>(null);
+  const [temples, setTemples] = useState<TempleProfile[]>(OFFICIAL_TEMPLES);
+  const [templeEvents, setTempleEvents] = useState<TempleEvent[]>([]);
+  const [initialTempleId, setInitialTempleId] = useState<TempleId | null>(null);
+  const [initialVerifyReceipt, setInitialVerifyReceipt] = useState<string | null>(null);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const firstNotifBatchRef = useRef(true);
+
+  useEffect(() => {
+    const onQuota = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
+  }, []);
   const slaRanRef = useRef(false);
 
   const isTe = lang === 'te';
@@ -261,11 +320,24 @@ export default function App() {
     }
   }, [bigTileMode]);
 
+  useEffect(() => {
+    document.documentElement.setAttribute('data-contrast', highContrast ? 'high' : 'normal');
+    try {
+      localStorage.setItem('knp_high_contrast', highContrast ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [highContrast]);
+
   const toggleBigTileMode = useCallback(() => {
     setBigTileMode((prev) => !prev);
   }, []);
 
-  // Deep-link support for printable Ward QR posters: /?action=voice&ward=N
+  const toggleHighContrast = useCallback(() => {
+    setHighContrast((prev) => !prev);
+  }, []);
+
+  // Deep-link support for printable Ward QR posters and Temple receipt verification
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -275,6 +347,19 @@ export default function App() {
           setQrInitialWard(w);
         }
         setVoiceModalOpen(true);
+      }
+      const tabParam = params.get('tab');
+      const verifyParam = params.get('verifyReceipt');
+      const templeParam = params.get('temple');
+      if (templeParam === 'shivalayam' || templeParam === 'ramalayam' || templeParam === 'anjaneya') {
+        setInitialTempleId(templeParam);
+        setTab('temples');
+      }
+      if (verifyParam) {
+        setInitialVerifyReceipt(verifyParam);
+        setTab('temples');
+      } else if (tabParam && VALID_TABS.includes(tabParam as TabId)) {
+        setTab(tabParam as TabId);
       }
     } catch {
       // ignore malformed URL
@@ -289,6 +374,8 @@ export default function App() {
     const unsubComplaints = subscribeComplaints(setSmartComplaints);
     const unsubAnnouncements = subscribeAnnouncements(setSmartAnnouncements);
     const unsubPolls = subscribePolls(setSmartPolls);
+    const unsubTemples = subscribeTemples(setTemples);
+    const unsubTempleEvents = subscribeTempleEvents('all', setTempleEvents);
     const unsubVillage = subscribeUnifiedVillageData({
       onMeta: (m) =>
         setData((prev) => ({
@@ -301,7 +388,15 @@ export default function App() {
             lastUpdated: m.lastUpdated ?? prev.meta.lastUpdated,
           },
         })),
-      onWards: (wards) => setData((prev) => ({ ...prev, wards })),
+      onWards: (wards) => setData((prev) => ({ ...prev, wards: applyOfficialsToWards(wards) })),
+      onRepresentatives: (reps) => {
+        setRepresentatives(reps);
+        setData((prev) => ({
+          ...prev,
+          meta: applyOfficialToMeta(prev.meta, reps),
+          wards: applyOfficialsToWards(prev.wards, reps),
+        }));
+      },
       onLedger: (ledger) => setData((prev) => ({ ...prev, ledger })),
       onBeneficiaries: (beneficiaries) => setData((prev) => ({ ...prev, beneficiaries })),
       onDisbursements: (disbursements) => setData((prev) => ({ ...prev, disbursements })),
@@ -309,22 +404,30 @@ export default function App() {
       onMeetings: (meetings) => setData((prev) => ({ ...prev, meetings })),
       onProblems: (problems) => setData((prev) => ({ ...prev, problems })),
       onReviews: (reviews) => setData((prev) => ({ ...prev, reviews })),
-      onSchemeApplications: setSchemeApplications,
     });
 
     return () => {
       unsubComplaints();
       unsubAnnouncements();
       unsubPolls();
+      unsubTemples();
+      unsubTempleEvents();
       unsubVillage();
     };
   }, []);
+
+  // Auth-scoped scheme applications listener (officials see all; citizens see own only)
+  useEffect(() => {
+    return subscribeSchemeApplications(smartUser, setSchemeApplications);
+  }, [smartUser]);
 
   // Firebase Auth listener (keeps legacy SessionRole in sync for existing pages)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
         setSmartUser(null);
+        setSessionVerified(false);
+        setRole({ type: 'public', ward: null, name: '', phone: '' });
         setSmartNotifications([]);
         firstNotifBatchRef.current = true;
         seenNotifIdsRef.current.clear();
@@ -340,7 +443,6 @@ export default function App() {
       }
       try {
         const profile = await ensureUserProfile(fbUser, lang);
-        setDemoPreviewRole(null);
         setSmartUser(profile);
         if (['admin', 'sarpanch', 'secretary'].includes(profile.role)) {
           const syncedRole: SessionRole = {
@@ -638,12 +740,9 @@ export default function App() {
   const isOfficialSmart = Boolean(
     smartUser && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role)
   );
-  const isDemoSandbox = Boolean(demoPreviewRole && !smartUser);
-  const uiVerified = sessionVerified || isDemoSandbox;
 
   const handleLogout = async () => {
     setSessionVerified(false);
-    setDemoPreviewRole(null);
     setRole({ type: 'public', ward: null, name: '', phone: '' });
     if (auth.currentUser) {
       await signOutFirebase().catch(() => undefined);
@@ -711,23 +810,6 @@ export default function App() {
   };
 
   const handleSubmitSchemeApplication = async (app: SchemeApplication) => {
-    if (isDemoSandbox) {
-      const maskTail = (v: string, keep = 4) => {
-        const s = (v || '').trim();
-        if (s.length <= keep) return s ? `••••${s}` : '••••';
-        return `${'•'.repeat(Math.min(6, Math.max(2, s.length - keep)))}${s.slice(-keep)}`;
-      };
-      const maskedDemoApp: SchemeApplication = {
-        ...app,
-        houseId: app.houseId ? maskTail(app.houseId, 2) : '••••',
-        rationId: app.rationId ? maskTail(app.rationId, 4) : '••••',
-        aadhaar4: 'XXXX',
-        phone: app.phone ? maskTail(app.phone, 4) : '••••',
-        date: app.date || new Date().toISOString().slice(0, 10),
-      };
-      setSchemeApplications((prev) => [maskedDemoApp, ...prev]);
-      return;
-    }
     await submitSchemeApplicationToFirestore(app);
   };
 
@@ -737,48 +819,6 @@ export default function App() {
     note: string
   ) => {
     const reviewer = smartUser?.displayName || role.name || 'Sarpanch';
-    if (isDemoSandbox) {
-      setSchemeApplications((prev) =>
-        prev.map((item) =>
-          item.id === app.id
-            ? {
-                ...item,
-                status,
-                reviewerNote: note,
-                reviewedBy: reviewer,
-                updatedAt: new Date().toISOString().slice(0, 10),
-              }
-            : item
-        )
-      );
-      if (status === 'Approved') {
-        const alreadyExists = data.beneficiaries.some(
-          (b) => b.name.toLowerCase() === app.name.toLowerCase() && b.ward === app.ward
-        );
-        if (!alreadyExists) {
-          const nextId = `BEN-${String(data.beneficiaries.length + 1).padStart(3, '0')}`;
-          const newBen: Beneficiary = {
-            id: nextId,
-            name: app.name,
-            nameTe: app.nameTe || app.name,
-            ward: app.ward,
-            category: app.category,
-            houseId: app.houseId || '••••',
-            rationId: app.rationId || '••••',
-            aadhaar4: 'XXXX',
-            age: app.age,
-            guardian: app.guardian || 'Self',
-            guardianTe: (app.guardian || 'Self') === 'Self' ? 'స్వయం' : app.guardian,
-            phone: app.phone || '••••',
-            status: 'Active',
-            verifiedBy: `${reviewer} (Demo)`,
-          };
-          handleAddBeneficiary(newBen);
-        }
-      }
-      return;
-    }
-
     await updateSchemeApplicationStatusInFirestore(app.id, status, note, reviewer);
     if (status === 'Approved') {
       const priv = await fetchSchemeApplicationPrivate(app.id);
@@ -1004,6 +1044,22 @@ export default function App() {
   return (
     <ErrorBoundary>
     <div className="min-h-screen flex flex-col bg-[#FAF9F3] text-[#162E21] pb-20 md:pb-0">
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
       <Navbar
         lang={lang}
         tab={tab}
@@ -1012,10 +1068,12 @@ export default function App() {
         teFont={teFont}
         textSize={textSize}
         bigTileMode={bigTileMode}
+        highContrast={highContrast}
         t={t}
         onSwitchTab={switchTab}
         onToggleLang={() => setLang((prev) => (prev === 'te' ? 'en' : 'te'))}
         onToggleBigTileMode={toggleBigTileMode}
+        onToggleHighContrast={toggleHighContrast}
         onChangeTeFont={setTeFont}
         onCycleTextSize={cycleTextSize}
         onLogout={handleLogout}
@@ -1037,47 +1095,23 @@ export default function App() {
         }
       />
 
-      {isDemoSandbox && demoPreviewRole && (
-        <div className="bg-[#FFF6EC] border-b border-[#F0CFA6] px-4 py-2 text-xs text-[#6B3A10]">
-          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold">
-              {demoPreviewRole.type === 'sarpanch'
-                ? isTe
-                  ? `డెమో శాండ్‌బాక్స్: సర్పంచ్ (${demoPreviewRole.name}) · అన్ని ఫీచర్లు స్థానికంగా పనిచేస్తాయి (లైవ్ DB మార్పులు & ప్రైవేట్ PII రక్షించబడతాయి).`
-                  : `Demo Sandbox: Sarpanch (${demoPreviewRole.name}) · All features interactive locally (live DB writes & real citizen PII remain protected).`
-                : demoPreviewRole.type === 'ward'
-                  ? isTe
-                    ? `డెమో శాండ్‌బాక్స్: వార్డు ${demoPreviewRole.ward} సభ్యుడు (${demoPreviewRole.name}) · అన్ని ఫీచర్లు స్థానికంగా పనిచేస్తాయి.`
-                    : `Demo Sandbox: Ward ${demoPreviewRole.ward} Member (${demoPreviewRole.name}) · All features interactive locally (no live DB writes).`
-                  : isTe
-                    ? `డెమో శాండ్‌బాక్స్: ప్రజలు / గ్రామస్తుడు (${demoPreviewRole.name}) · అన్ని ఫీచర్లు స్థానికంగా పనిచేస్తాయి.`
-                    : `Demo Sandbox: Public Villager (${demoPreviewRole.name}) · All features interactive locally (no live DB writes).`}
-            </span>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => switchTab('login-public')}
-                className="px-2.5 py-1 rounded-lg bg-[#1B6B3A] text-white font-bold cursor-pointer"
-              >
-                {isTe ? 'రియల్ సైన్ ఇన్' : 'Real Sign In'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDemoPreviewRole(null);
-                  setRole({ type: 'public', ward: null, name: '', phone: '' });
-                  pushToast(isTe ? 'డెమో శాండ్‌బాక్స్ ముగిసింది.' : 'Exited demo sandbox.', 'info');
-                }}
-                className="px-2.5 py-1 rounded-lg border border-[#E6B882] bg-white text-[#6B3A10] font-semibold cursor-pointer"
-              >
-                {isTe ? 'శాండ్‌బాక్స్ ముగించండి' : 'Exit Sandbox'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       <main className="flex-1 w-full">
+        <Suspense
+          fallback={
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 space-y-4">
+              <div className="h-8 w-56 rounded-xl bg-[#E8ECE0] animate-pulse" />
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="h-24 rounded-2xl bg-[#EFF2E8] border border-[#DFE3D5] animate-pulse" />
+                ))}
+              </div>
+              <div className="h-64 rounded-2xl bg-[#EFF2E8] border border-[#DFE3D5] animate-pulse" />
+              <p className="text-center text-xs font-semibold text-[#667B70]">
+                {isTe ? 'పేజీ లోడ్ అవుతోంది...' : 'Loading page…'}
+              </p>
+            </div>
+          }
+        >
         {isLoginTab ? (
           <LoginView
             mode={tab}
@@ -1087,25 +1121,6 @@ export default function App() {
             onSignInGoogle={handleSignInGoogle}
             onPhoneSignedIn={handlePhoneSignedIn}
             onEmailSignedIn={handleEmailSignedIn}
-            onEnterDemoRole={(nextDemo) => {
-              setDemoPreviewRole(nextDemo);
-              setRole(nextDemo);
-              pushToast(
-                nextDemo.type === 'sarpanch'
-                  ? isTe
-                    ? 'సర్పంచ్ డెమో శాండ్‌బాక్స్ తెరవబడింది (స్థానికంగా అన్ని ఫీచర్లు).'
-                    : 'Opened Sarpanch demo sandbox (all features local).'
-                  : nextDemo.type === 'ward'
-                    ? isTe
-                      ? `వార్డు ${nextDemo.ward} సభ్యుడి డెమో శాండ్‌బాక్స్ తెరవబడింది (స్థానికంగా అన్ని ఫీచర్లు).`
-                      : `Opened Ward ${nextDemo.ward} Member demo sandbox (all features local).`
-                    : isTe
-                      ? 'గ్రామస్తుడి డెమో శాండ్‌బాక్స్ తెరవబడింది (స్థానికంగా అన్ని ఫీచర్లు).'
-                      : 'Opened Public Villager demo sandbox (all features local).',
-                'success'
-              );
-              switchTab(nextDemo.type === 'public' ? 'home' : 'dashboard');
-            }}
             onToast={pushToast}
           />
         ) : tab === 'funds' ? (
@@ -1114,7 +1129,7 @@ export default function App() {
             data={data}
             financials={financials}
             role={role}
-            sessionVerified={uiVerified}
+            sessionVerified={sessionVerified}
             initialSearch={fundsSearch}
             t={t}
             onAddLedger={handleAddLedger}
@@ -1129,7 +1144,6 @@ export default function App() {
             audit={audit}
             role={role}
             sessionVerified={sessionVerified}
-            isDemoSandbox={isDemoSandbox}
             smartUser={smartUser}
             schemeApplications={schemeApplications}
             onAddBeneficiary={handleAddBeneficiary}
@@ -1143,8 +1157,31 @@ export default function App() {
             lang={lang}
             wards={data.wards}
             role={role}
+            smartUser={smartUser}
             sessionVerified={sessionVerified}
-            isDemoSandbox={isDemoSandbox}
+            onSwitchTab={switchTab}
+            onToast={pushToast}
+          />
+        ) : tab === 'community' ? (
+          <CommunityHubPage
+            lang={lang}
+            user={smartUser}
+            wards={data.wards}
+            complaints={smartComplaints}
+            meetings={data.meetings}
+            onSwitchTab={switchTab}
+            onOpenVoiceComplaint={() => setVoiceModalOpen(true)}
+            onToast={pushToast}
+          />
+        ) : tab === 'temples' ? (
+          <TemplesPage
+            lang={lang}
+            smartUser={smartUser}
+            sessionVerified={sessionVerified}
+            initialTempleId={initialTempleId}
+            onConsumeInitialTemple={() => setInitialTempleId(null)}
+            initialVerifyReceipt={initialVerifyReceipt}
+            onConsumeVerifyReceipt={() => setInitialVerifyReceipt(null)}
             onToast={pushToast}
           />
         ) : tab === 'wards' ? (
@@ -1153,8 +1190,7 @@ export default function App() {
             data={data}
             financials={financials}
             role={role}
-            sessionVerified={uiVerified}
-            isDemoSandbox={isDemoSandbox}
+            sessionVerified={sessionVerified}
             onAddWork={handleAddWork}
             onUpdateWork={handleUpdateWork}
             onZoomPhoto={(src, caption) => setZoomPhoto({ src, caption })}
@@ -1164,82 +1200,17 @@ export default function App() {
           <RoleDashboards
             lang={lang}
             wards={data.wards}
+            representatives={representatives}
             complaints={smartComplaints}
             beneficiaries={data.beneficiaries}
             existingLedgerIds={data.ledger.map((l) => l.id)}
             user={smartUser}
-            demoPreviewRole={demoPreviewRole}
-            onDemoUpdateComplaint={(complaintId, patch) =>
-              setSmartComplaints((prev) =>
-                prev.map((c) => (c.complaintId === complaintId ? { ...c, ...patch } : c))
-              )
-            }
-            onDemoImportBeneficiaries={(items) =>
-              setData((prev) => {
-                const existing = new Set(prev.beneficiaries.map((b) => b.id));
-                const fresh = items
-                  .filter((b) => !existing.has(b.id))
-                  .map((b) => ({
-                    ...b,
-                    aadhaar4: 'XXXX',
-                    phone: b.phone ? '••••' : b.phone,
-                    rationId: b.rationId ? '••••' : b.rationId,
-                  }));
-                return {
-                  ...prev,
-                  beneficiaries: [...fresh, ...prev.beneficiaries],
-                };
-              })
-            }
-            onDemoImportLedger={(entries) =>
-              setData((prev) => {
-                const existing = new Set(prev.ledger.map((l) => l.id));
-                const fresh = entries.filter((l) => !existing.has(l.id));
-                return {
-                  ...prev,
-                  ledger: [...fresh, ...prev.ledger],
-                  meta: { ...prev.meta, lastUpdated: new Date().toISOString().slice(0, 10) },
-                };
-              })
-            }
-            onDemoVerifyBeneficiaries={(ids, status) =>
-              setData((prev) => ({
-                ...prev,
-                beneficiaries: prev.beneficiaries.map((b) =>
-                  ids.includes(b.id)
-                    ? { ...b, status, verifiedBy: `${role.name || 'Sarpanch'} (Demo)` }
-                    : b
-                ),
-              }))
-            }
             onSignInGoogle={handleSignInGoogle}
             onOpenVoiceComplaint={() => setVoiceModalOpen(true)}
             onMigrateSeedToFirestore={() => migratePortalSeedToFirestore(cloneSeed())}
             onRunSlaSweep={async () => {
               if (smartUser) {
                 return runAutoSlaEscalation(smartComplaints, smartUser);
-              }
-              if (isDemoSandbox) {
-                const now = Date.now();
-                const overdueIds = smartComplaints
-                  .filter((c) => isComplaintOverdue(c) && (c.escalatedCount || 0) < 5)
-                  .slice(0, 5)
-                  .map((c) => c.complaintId);
-                if (overdueIds.length > 0) {
-                  setSmartComplaints((prev) =>
-                    prev.map((c) =>
-                      overdueIds.includes(c.complaintId)
-                        ? {
-                            ...c,
-                            escalatedCount: (c.escalatedCount || 0) + 1,
-                            lastEscalatedMs: now,
-                            priority: 'Emergency' as const,
-                          }
-                        : c
-                    )
-                  );
-                }
-                return overdueIds.length;
               }
               return 0;
             }}
@@ -1252,7 +1223,6 @@ export default function App() {
             data={data}
             role={role}
             sessionVerified={sessionVerified}
-            isDemoSandbox={isDemoSandbox}
             openReportSignal={openReportSignal}
             onConsumeReportSignal={() => setOpenReportSignal(0)}
             onAddProblem={handleAddProblem}
@@ -1272,7 +1242,7 @@ export default function App() {
             lang={lang}
             data={data}
             role={role}
-            sessionVerified={uiVerified}
+            sessionVerified={sessionVerified}
             onAddMeeting={handleAddMeeting}
             onAddInput={handleAddMeetingInput}
             onUpdateMinutes={handleUpdateMinutes}
@@ -1291,7 +1261,6 @@ export default function App() {
             complaints={smartComplaints}
             role={role}
             sessionVerified={sessionVerified}
-            isDemoSandbox={isDemoSandbox}
             smartUser={smartUser}
             onSwitchTab={switchTab}
             onToast={pushToast}
@@ -1301,12 +1270,14 @@ export default function App() {
             lang={lang}
             teFont={teFont}
             textSize={textSize}
+            highContrast={highContrast}
             data={data}
             role={role}
-            sessionVerified={uiVerified}
+            sessionVerified={sessionVerified}
             smartUser={smartUser}
             smartAnnouncements={smartAnnouncements}
             onToggleLang={() => setLang((prev) => (prev === 'te' ? 'en' : 'te'))}
+            onToggleHighContrast={toggleHighContrast}
             onChangeTeFont={setTeFont}
             onChangeTextSize={setTextSize}
             onAddAnnouncement={handleAddAnnouncement}
@@ -1323,7 +1294,7 @@ export default function App() {
             financials={financials}
             audit={audit}
             role={role}
-            sessionVerified={uiVerified}
+            sessionVerified={sessionVerified}
             t={t}
             onSwitchTab={switchTab}
             onOpenService={(svc) => {
@@ -1350,8 +1321,17 @@ export default function App() {
             bigTileMode={bigTileMode}
             onToggleBigTileMode={toggleBigTileMode}
             onShareNotice={openNoticeShareCard}
+            representatives={representatives}
+            onSelectWard={() => switchTab('wards')}
+            temples={temples}
+            templeEvents={templeEvents}
+            onOpenTemple={(tid) => {
+              setInitialTempleId(tid);
+              switchTab('temples');
+            }}
           />
         )}
+        </Suspense>
       </main>
 
       <Footer

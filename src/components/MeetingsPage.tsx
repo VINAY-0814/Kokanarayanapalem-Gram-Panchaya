@@ -2,9 +2,15 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { Calendar, Clock, MapPin, Download, Plus, MessageSquarePlus, FileEdit, Sparkles, Loader2, Share2 } from 'lucide-react';
 import type { Lang, MeetingInput, MeetingRecord, PortalData, SessionRole } from '../types/portal';
 import { downloadMeetingsCSV, downloadSingleMeetingCSV, getWardColor } from '../utils/portalHelpers';
+import {
+  getOfficialWardMember,
+  OFFICIAL_REPRESENTATIVES,
+  OFFICIAL_SARPANCH,
+} from '../data/officialRepresentatives';
 import { generateMeetingMinutesWithAi } from '../lib/smartApi';
 import { Modal } from './Modal';
 import { GramSabhaSmartPanel } from './GramSabhaSmartPanel';
+import { RepresentativeAvatar } from './RepresentativeAvatar';
 import type {
   SmartAnnouncement,
   SmartPoll,
@@ -77,6 +83,8 @@ export function MeetingsPage({
   const [edAttTe, setEdAttTe] = useState('');
   const [edStatus, setEdStatus] = useState('Completed');
   const [generatingAi, setGeneratingAi] = useState(false);
+  // Official attendance MUST be manually ticked — never auto-marked attending
+  const [checkedRepIds, setCheckedRepIds] = useState<string[]>([]);
 
   const filtered = useMemo(
     () =>
@@ -99,8 +107,14 @@ export function MeetingsPage({
       venue: mVenue.trim(),
       venueTe: mVenue.trim(),
       status: 'Upcoming',
-      participants: mType === 'gram_sabha' ? 'All Villagers + Sarpanch + 8 Ward Members' : `Ward ${mWard} Residents & Member`,
-      participantsTe: mType === 'gram_sabha' ? 'గ్రామస్తులు + సర్పంచ్ + 8 వార్డు సభ్యులు' : `వార్డు ${mWard} ప్రజలు & సభ్యుడు`,
+      participants:
+        mType === 'gram_sabha'
+          ? `Villagers + Sarpanch ${OFFICIAL_SARPANCH.fullName} + 8 Official Ward Members`
+          : `Ward ${mWard} Residents + ${getOfficialWardMember(Number(mWard))?.fullName || `Ward ${mWard} Member`}`,
+      participantsTe:
+        mType === 'gram_sabha'
+          ? `గ్రామస్తులు + సర్పంచ్ ${OFFICIAL_SARPANCH.fullNameTe} + 8 వార్డు సభ్యులు`
+          : `వార్డు ${mWard} ప్రజలు + ${getOfficialWardMember(Number(mWard))?.fullNameTe || `వార్డు ${mWard} సభ్యులు`}`,
       agenda: mAgenda.trim(),
       agendaTe: mAgenda.trim(),
       decisions: 'Pending meeting.',
@@ -490,6 +504,72 @@ export function MeetingsPage({
               <textarea required rows={4} placeholder="Decisions / resolutions" value={edDec} onChange={(e) => setEdDec(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]" />
             </div>
           </div>
+          {/* Manual Official Representative Attendance Checklist (Never Auto-Marked) */}
+          <div className="rounded-xl bg-[#FAF9F3] border border-[#DFE3D5] p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-[#162E21]">
+                {isTe
+                  ? 'ప్రజాప్రతినిధుల హాజరు నమోదు (చేతితో టిక్ చేయండి)'
+                  : 'Record Official Representative Attendance (Manual Only)'}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const chosen = OFFICIAL_REPRESENTATIVES.filter((r) => checkedRepIds.includes(r.id));
+                  if (chosen.length === 0) {
+                    onToast(isTe ? 'హాజరైన వారిని ముందుగా టిక్ చేయండి.' : 'Tick attendees present first.', 'info');
+                    return;
+                  }
+                  setEdAtt(
+                    `Present (${chosen.length}/9): ${chosen
+                      .map((r) => (r.role === 'sarpanch' ? `${r.fullName} (Sarpanch)` : `${r.fullName} (W${r.wardNumber})`))
+                      .join(', ')}`
+                  );
+                  setEdAttTe(
+                    `హాజరు (${chosen.length}/9): ${chosen
+                      .map((r) => (r.role === 'sarpanch' ? `${r.fullNameTe} (సర్పంచ్)` : `${r.fullNameTe} (వా.${r.wardNumber})`))
+                      .join(', ')}`
+                  );
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#1B6B3A] text-white text-[11px] font-bold cursor-pointer"
+              >
+                {isTe ? 'హాజరు సారాంశంలో జతచేయి' : 'Apply Selected to Attendance'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+              {OFFICIAL_REPRESENTATIVES.map((r) => {
+                const checked = checkedRepIds.includes(r.id);
+                return (
+                  <label
+                    key={r.id}
+                    className={`flex items-center gap-2 px-2 py-1.5 rounded-lg border text-[11px] cursor-pointer ${
+                      checked
+                        ? 'bg-[#EFF5EA] border-[#1B6B3A] text-[#162E21] font-bold'
+                        : 'bg-white border-[#DFE3D5] text-[#455B50]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setCheckedRepIds((prev) =>
+                          prev.includes(r.id) ? prev.filter((id) => id !== r.id) : [...prev, r.id]
+                        )
+                      }
+                      className="accent-[#1B6B3A]"
+                    />
+                    <RepresentativeAvatar src={r.photoURL} name={r.fullName} size="xs" className="w-6 h-6" />
+                    <span className="truncate">
+                      {r.role === 'sarpanch'
+                        ? isTe ? `సర్పంచ్ · ${r.fullNameTe}` : `Sarpanch · ${r.fullName}`
+                        : isTe ? `వా.${r.wardNumber} · ${r.fullNameTe}` : `W${r.wardNumber} · ${r.fullName}`}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <input placeholder={isTe ? 'హాజరు వివరాలు (తెలుగు)' : 'Attendance summary (Telugu)'} value={edAttTe} onChange={(e) => setEdAttTe(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]" />
             <input placeholder={isTe ? 'హాజరు వివరాలు (English)' : 'Attendance summary (English)'} value={edAtt} onChange={(e) => setEdAtt(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]" />

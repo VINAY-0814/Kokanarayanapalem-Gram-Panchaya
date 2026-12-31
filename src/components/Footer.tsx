@@ -58,6 +58,20 @@ export function Footer({ lang, lastUpdated, onSwitchTab, onDownloadLedger }: Foo
           </button>
           <button
             type="button"
+            onClick={() => onSwitchTab('community')}
+            className="hover:text-[#F4C44E] transition cursor-pointer whitespace-nowrap"
+          >
+            {isTe ? 'గ్రామ హబ్ & అత్యవసర' : 'Community & SOS'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onSwitchTab('temples')}
+            className="hover:text-[#F4C44E] transition cursor-pointer whitespace-nowrap"
+          >
+            {isTe ? 'దేవాలయాలు' : 'Temples'}
+          </button>
+          <button
+            type="button"
             onClick={onDownloadLedger}
             className="hover:text-[#F4C44E] transition cursor-pointer whitespace-nowrap"
           >

@@ -6,6 +6,8 @@ export type TabId =
   | 'funds'
   | 'scheme'
   | 'services'
+  | 'community'
+  | 'temples'
   | 'wards'
   | 'problems'
   | 'meetings'
@@ -34,6 +36,7 @@ export interface VillageMeta {
     nameTe: string;
     phone: string;
     pin: string;
+    photoURL?: string;
   };
   openingBalance: number;
   lastUpdated: string;
@@ -49,6 +52,35 @@ export interface Ward {
   pin: string;
   households: number;
   budget: number;
+  photoURL?: string;
+}
+
+export interface OfficialRepresentative {
+  id: string;
+  fullName: string;
+  fullNameTe: string;
+  designation: string;
+  designationTe: string;
+  wardNumber: number; // 0 for Sarpanch, 1..8 for Ward Members
+  photoURL: string;
+  role: 'sarpanch' | 'ward_member';
+  village: string;
+  mandal: string;
+  district: string;
+  state: string;
+  isActive: boolean;
+  linkedUid?: string;
+  publicOfficePhone?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface RepresentativePrivateContact {
+  id: string;
+  verifiedPhone?: string;
+  verifiedEmail?: string;
+  notes?: string;
+  updatedAt?: string;
 }
 
 export interface LedgerEntry {
@@ -268,6 +300,7 @@ export type CertificateStatus = 'Submitted' | 'Under Review' | 'Ready for Pickup
 
 export interface CertificateRequest {
   id: string;
+  ownerUid?: string;
   type: CertificateType;
   applicantName: string;
   applicantNameTe?: string;
@@ -290,6 +323,7 @@ export type PaymentMode = 'Cash' | 'UPI Ref' | 'Cheque/DD';
 
 export interface TaxReceiptRecord {
   id: string;
+  ownerUid?: string;
   houseId: string;
   ownerName: string;
   ownerNameTe?: string;
@@ -302,6 +336,92 @@ export interface TaxReceiptRecord {
   receiptRef?: string;
   paidDate?: string;
   recordedBy?: string;
+}
+
+export type TaxClaimStatus = 'Pending' | 'Approved' | 'Rejected';
+
+export interface TaxClaim {
+  id: string;
+  claimantUid: string;
+  claimantName: string;
+  houseId: string;
+  ward: number;
+  ownerNameOnBill: string;
+  phoneMasked: string;
+  note?: string;
+  status: TaxClaimStatus;
+  reviewedBy?: string;
+  reviewNote?: string;
+  matchedCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SuggestionCategory =
+  | 'Roads & Drains'
+  | 'Water Supply'
+  | 'Sanitation & Waste'
+  | 'Streetlights & Power'
+  | 'Schools & Anganwadi'
+  | 'Health & Nutrition'
+  | 'Digital Services'
+  | 'Greening & Environment';
+
+export type SuggestionStatus = 'Open' | 'Under Review' | 'Planned' | 'In Progress' | 'Completed' | 'Declined';
+
+export interface VillageSuggestion {
+  id: string;
+  title: string;
+  description: string;
+  category: SuggestionCategory;
+  ward: number;
+  authorUid: string;
+  authorName: string;
+  status: SuggestionStatus;
+  votesCount: number;
+  officialNote?: string;
+  date: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type PublicAssetCategory =
+  | 'Roads'
+  | 'Streetlights'
+  | 'Water Tanks'
+  | 'Drains'
+  | 'Community Buildings'
+  | 'Public Toilets'
+  | 'Sanitation Equipment'
+  | 'Public Spaces';
+
+export type PublicAssetCondition = 'Good' | 'Fair' | 'Needs Repair' | 'Out of Service';
+
+export interface PublicAsset {
+  id: string;
+  name: string;
+  nameTe?: string;
+  category: PublicAssetCategory;
+  ward: number;
+  location: string;
+  condition: PublicAssetCondition;
+  lastInspectionDate?: string;
+  lastInspectionNote?: string;
+  nextMaintenanceDate?: string;
+  updatedAt?: string;
+}
+
+export interface EmergencyContact {
+  id: string;
+  category: string;
+  nameEn: string;
+  nameTe: string;
+  phone: string;
+  descriptionEn?: string;
+  descriptionTe?: string;
+  hours?: string;
+  isNationalVerified: boolean;
+  updatedAt?: string;
 }
 
 export interface ToastItem {

@@ -2,24 +2,27 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { ConfirmationResult, RecaptchaVerifier } from 'firebase/auth';
 import {
   ArrowLeft,
+  CheckCircle2,
+  ClipboardCheck,
   Crown,
   Eye,
   EyeOff,
   Info,
-  KeyRound,
+  Landmark,
   Loader2,
   Lock,
   Mail,
   MailCheck,
   PhoneCall,
   RefreshCw,
+  Shield,
   ShieldCheck,
-  Sparkles,
   User as UserIcon,
   Users,
 } from 'lucide-react';
-import type { Lang, PortalData, SessionRole, TabId } from '../types/portal';
+import type { Lang, PortalData, TabId } from '../types/portal';
 import { PANCHAYAT_LOGO_SRC, VILLAGE_HERO_VIDEO_SRC, normalizePhone } from '../utils/portalHelpers';
+import { OtpDigitInput } from './OtpDigitInput';
 import {
   auth,
   clearPhoneRecaptcha,
@@ -39,6 +42,23 @@ import {
 
 const RECAPTCHA_CONTAINER_ID = 'recaptcha-container';
 
+type LoginPortalRole =
+  | 'citizen'
+  | 'ward_member'
+  | 'sarpanch'
+  | 'secretary'
+  | 'admin'
+  | 'temple_committee';
+
+const COUNTRY_CODES = [
+  { code: '+91', label: 'India (+91)' },
+  { code: '+1', label: 'USA/CA (+1)' },
+  { code: '+44', label: 'UK (+44)' },
+  { code: '+971', label: 'UAE (+971)' },
+  { code: '+65', label: 'SG (+65)' },
+  { code: '+61', label: 'AU (+61)' },
+] as const;
+
 interface LoginViewProps {
   mode: 'login-public' | 'login-ward' | 'login-sarpanch';
   lang: Lang;
@@ -47,7 +67,6 @@ interface LoginViewProps {
   onSignInGoogle: () => Promise<void>;
   onPhoneSignedIn: () => Promise<void>;
   onEmailSignedIn: () => Promise<void>;
-  onEnterDemoRole: (demoRole: SessionRole) => void;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
 
@@ -59,11 +78,16 @@ export function LoginView({
   onSignInGoogle,
   onPhoneSignedIn,
   onEmailSignedIn,
-  onEnterDemoRole,
   onToast,
 }: LoginViewProps) {
   const isTe = lang === 'te';
-  const [authMethod, setAuthMethod] = useState<'phone' | 'email'>('email');
+  const [roleView, setRoleView] = useState<LoginPortalRole>(() =>
+    mode === 'login-sarpanch' ? 'sarpanch' : mode === 'login-ward' ? 'ward_member' : 'citizen'
+  );
+  const [authMethod, setAuthMethod] = useState<'phone' | 'email_password'>('phone');
+
+  // Phone OTP state (Firebase Phone Auth + reCAPTCHA)
+  const [countryCode, setCountryCode] = useState('+91');
   const [phone, setPhone] = useState('');
   const [step, setStep] = useState<'phone' | 'otp'>('phone');
   const [otpInput, setOtpInput] = useState('');
@@ -75,7 +99,7 @@ export function LoginView({
   const [confirmation, setConfirmation] = useState<ConfirmationResult | null>(null);
   const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
 
-  // Email / Password state
+  // Firebase Email / Password state
   const [emailMode, setEmailMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -95,6 +119,13 @@ export function LoginView({
   }, []);
 
   useEffect(() => {
+    if (mode === 'login-sarpanch') setRoleView('sarpanch');
+    else if (mode === 'login-ward') setRoleView('ward_member');
+    else if (roleView === 'sarpanch' || roleView === 'ward_member') setRoleView('citizen');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
+  useEffect(() => {
     setFirebaseAuthLanguage(lang);
   }, [lang]);
 
@@ -103,8 +134,8 @@ export function LoginView({
     if (!health.configured) {
       setSetupHint(
         isTe
-          ? `Firebase కాన్ఫిగరేషన్ అసంపూర్ణంగా ఉంది (${health.missingFields.join(', ')}). ప్రస్తుతం ఫోన్ OTP అందుబాటులో లేదు.`
-          : `Firebase configuration is incomplete (${health.missingFields.join(', ')}). Phone OTP is currently unavailable.`
+          ? `Firebase కాన్ఫిగరేషన్ అసంపూర్ణంగా ఉంది (${health.missingFields.join(', ')}).`
+          : `Firebase configuration is incomplete (${health.missingFields.join(', ')}).`
       );
     }
   }, [isTe]);
@@ -117,7 +148,7 @@ export function LoginView({
     setCaptchaHint('');
     setConfirmation(null);
     resetRecaptcha();
-  }, [mode, resetRecaptcha]);
+  }, [roleView, resetRecaptcha]);
 
   useEffect(() => {
     if (authMethod !== 'phone') {
@@ -129,7 +160,7 @@ export function LoginView({
 
   useEffect(() => {
     if (pendingVerifyEmail) {
-      setAuthMethod('email');
+      setAuthMethod('email_password');
     }
   }, [pendingVerifyEmail]);
 
@@ -144,12 +175,6 @@ export function LoginView({
       resetRecaptcha();
     };
   }, [resetRecaptcha]);
-
-  const matchedWard = data.wards.find(
-    (w) => normalizePhone(w.phone) === normalizePhone(phone)
-  );
-  const isSarpanchPhone =
-    normalizePhone(phone) === normalizePhone(data.meta.sarpanch.phone);
 
   const handleSendOtp = async (e?: FormEvent) => {
     if (e) e.preventDefault();
@@ -166,10 +191,18 @@ export function LoginView({
       return;
     }
 
-    const digits = normalizePhone(phone);
-    if (digits.length !== 10) {
+    const digits = phone.replace(/\D/g, '');
+    const minLen = countryCode === '+91' ? 10 : 7;
+    const maxLen = countryCode === '+91' ? 10 : 14;
+    if (digits.length < minLen || digits.length > maxLen) {
       onToast(
-        isTe ? 'దయచేసి సరైన 10 అంకెల మొబైల్ నంబర్ నమోదు చేయండి' : 'Enter a valid 10-digit mobile number',
+        countryCode === '+91'
+          ? isTe
+            ? 'దయచేసి సరైన 10 అంకెల మొబైల్ నంబర్ నమోదు చేయండి.'
+            : 'Enter a valid 10-digit Indian mobile number.'
+          : isTe
+            ? 'దయచేసి సరైన మొబైల్ నంబర్ నమోదు చేయండి.'
+            : 'Enter a valid mobile number.',
         'error'
       );
       return;
@@ -184,7 +217,7 @@ export function LoginView({
           onExpired: () => {
             setCaptchaHint(
               isTe
-                ? 'reCAPTCHA గడువు ముగిసింది. దయచేసి మళ్లీ "I\'m not a robot" పూర్తి చేసి ప్రయత్నించండి.'
+                ? 'reCAPTCHA గడువు ముగిసింది. దయచేసి మళ్లీ పూర్తి చేయండి.'
                 : 'reCAPTCHA expired. Please complete the verification checkbox again.'
             );
             resetRecaptcha();
@@ -192,23 +225,24 @@ export function LoginView({
           onError: () => {
             setCaptchaHint(
               isTe
-                ? 'reCAPTCHA లోడ్ అవ్వలేదు. నెట్‌వర్క్ లేదా Authorized domains తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.'
-                : 'reCAPTCHA failed to load. Check your connection or Firebase Authorized domains and retry.'
+                ? 'reCAPTCHA లోడ్ అవ్వలేదు. నెట్‌వర్క్ లేదా Authorized domains తనిఖీ చేయండి.'
+                : 'reCAPTCHA failed to load. Check your connection or Firebase Authorized domains.'
             );
             resetRecaptcha();
           },
         });
       }
 
-      const result = await sendFirebasePhoneOtp(`+91${digits}`, recaptchaRef.current);
+      const fullE164 = `${countryCode}${digits}`;
+      const result = await sendFirebasePhoneOtp(fullE164, recaptchaRef.current);
       setConfirmation(result);
       setStep('otp');
       setOtpInput('');
-      setSecondsLeft(120);
+      setSecondsLeft(60);
       onToast(
         isTe
-          ? `+91 ${digits} కు Firebase SMS OTP పంపబడింది.`
-          : `Firebase SMS OTP sent to +91 ${digits}.`,
+          ? `${countryCode} ${digits} కు Firebase SMS OTP పంపబడింది.`
+          : `Firebase SMS OTP sent to ${countryCode} ${digits}.`,
         'success'
       );
     } catch (err: unknown) {
@@ -227,17 +261,11 @@ export function LoginView({
   const handleVerifyOtp = async (e: FormEvent) => {
     e.preventDefault();
     if (!confirmation) {
-      onToast(
-        isTe ? 'ముందుగా OTP ను మళ్లీ పంపండి.' : 'Please request an OTP first.',
-        'error'
-      );
+      onToast(isTe ? 'ముందుగా OTP పంపండి.' : 'Please request an OTP first.', 'error');
       return;
     }
     if (otpInput.trim().length !== 6) {
-      onToast(
-        isTe ? '6 అంకెల SMS OTP నమోదు చేయండి.' : 'Enter the 6-digit SMS OTP.',
-        'error'
-      );
+      onToast(isTe ? '6 అంకెల SMS OTP నమోదు చేయండి.' : 'Enter the 6-digit SMS OTP.', 'error');
       return;
     }
     setVerifying(true);
@@ -245,7 +273,7 @@ export function LoginView({
       await confirmation.confirm(otpInput.trim());
       await onPhoneSignedIn();
       resetRecaptcha();
-      onSwitchMode('home');
+      onSwitchMode(roleView === 'temple_committee' ? 'temples' : roleView === 'citizen' ? 'home' : 'dashboard');
     } catch (err: unknown) {
       const formatted = formatFirebasePhoneAuthError(err, lang);
       onToast(formatted.message, 'error');
@@ -254,7 +282,7 @@ export function LoginView({
     }
   };
 
-  const handleEmailSubmit = async (e: FormEvent) => {
+  const handleEmailPasswordSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setSetupHint('');
 
@@ -292,7 +320,7 @@ export function LoginView({
         setPendingVerifyEmail(user.email || trimmedEmail);
         onToast(
           isTe
-            ? `ధృవీకరణ లింక్ ${trimmedEmail} కు పంపబడింది. ఇన్‌బాక్స్ తనిఖీ చేయండి.`
+            ? `ధృవీకరణ లింక్ ${trimmedEmail} కు పంపబడింది.`
             : `Verification email sent to ${trimmedEmail}. Please check your inbox.`,
           'success'
         );
@@ -310,7 +338,7 @@ export function LoginView({
         }
         setPendingVerifyEmail(null);
         await onEmailSignedIn();
-        onSwitchMode('home');
+        onSwitchMode(roleView === 'temple_committee' ? 'temples' : roleView === 'citizen' ? 'home' : 'dashboard');
       }
     } catch (err: unknown) {
       const formatted = formatFirebaseEmailAuthError(err, lang);
@@ -330,7 +358,7 @@ export function LoginView({
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
       onToast(
         isTe
-          ? 'పాస్‌వర్డ్ రీసెట్ చేయడానికి ముందుగా మీ ఇమెయిల్ నమోదు చేయండి.'
+          ? 'ముందుగా మీ ఇమెయిల్ నమోదు చేయండి.'
           : 'Enter your email address above first to receive a reset link.',
         'error'
       );
@@ -348,11 +376,8 @@ export function LoginView({
       );
     } catch (err: unknown) {
       const formatted = formatFirebaseEmailAuthError(err, lang);
-      if (formatted.isConfigIssue) {
-        setSetupHint(formatted.message);
-      } else {
-        onToast(formatted.message, 'error');
-      }
+      if (formatted.isConfigIssue) setSetupHint(formatted.message);
+      else onToast(formatted.message, 'error');
     } finally {
       setResetBusy(false);
     }
@@ -365,7 +390,7 @@ export function LoginView({
       await resendVerificationEmail();
       onToast(
         isTe
-          ? 'కొత్త ధృవీకరణ ఇమెయిల్ పంపబడింది. మీ ఇన్‌బాక్స్/స్పామ్ తనిఖీ చేయండి.'
+          ? 'కొత్త ధృవీకరణ ఇమెయిల్ పంపబడింది.'
           : 'Verification email resent. Please check your inbox or spam folder.',
         'success'
       );
@@ -384,11 +409,11 @@ export function LoginView({
       if (refreshed && refreshed.emailVerified) {
         setPendingVerifyEmail(null);
         await onEmailSignedIn();
-        onSwitchMode('home');
+        onSwitchMode(roleView === 'temple_committee' ? 'temples' : roleView === 'citizen' ? 'home' : 'dashboard');
       } else {
         onToast(
           isTe
-            ? 'ఇమెయిల్ ఇంకా ధృవీకరించబడలేదు. మీ ఇన్‌బాక్స్‌లోని లింక్‌ను క్లిక్ చేసి మళ్లీ ప్రయత్నించండి.'
+            ? 'ఇమెయిల్ ఇంకా ధృవీకరించబడలేదు. లింక్ క్లిక్ చేసి మళ్లీ ప్రయత్నించండి.'
             : 'Email is not verified yet. Click the link in your inbox, then try again.',
           'info'
         );
@@ -411,35 +436,74 @@ export function LoginView({
     setPassword('');
   };
 
-  const roleHeader =
-    mode === 'login-sarpanch'
-      ? {
-          title: isTe ? 'సర్పంచ్ ప్రధాన లాగిన్' : 'Sarpanch Head Login',
-          sub: isTe
-            ? 'నిధులు, ₹3,000 పథకం, గ్రామ సభ మరియు ప్రకటనల పూర్తి నిర్వహణ. (అడ్మిన్ పాత్ర కేటాయింపు ఆధారంగా)'
-            : 'Full management access to funds, ₹3,000 welfare, meetings, and notices (role assigned by admin).',
-          accent: '#D97724',
-          icon: Crown,
-        }
-      : mode === 'login-ward'
-        ? {
-            title: isTe ? 'వార్డు సభ్యుడి లాగిన్' : 'Ward Member Login',
-            sub: isTe
-              ? 'మీ వార్డు పనులు, ఫిర్యాదుల పరిష్కారం & గ్రామ సభ ఇన్‌పుట్‌ల కోసం సైన్ ఇన్.'
-              : 'Update your ward works, resolve complaints, and submit Gram Sabha inputs.',
-            accent: '#356E78',
-            icon: Users,
-          }
-        : {
-            title: isTe ? 'గ్రామ ప్రజల లాగిన్' : 'Citizen Public Login',
-            sub: isTe
-              ? 'వాయిస్ ఫిర్యాదులు నమోదు చేయడానికి, రియల్-టైమ్ అలర్ట్లు పొందడానికి మరియు ఓటు వేయడానికి సైన్ ఇన్ చేయండి.'
-              : 'Sign in to submit routed voice complaints, track status, and vote in Gram Sabha polls.',
-            accent: '#1B6B3A',
-            icon: ShieldCheck,
-          };
+  const roleConfig: Record<
+    LoginPortalRole,
+    { labelTe: string; labelEn: string; titleTe: string; titleEn: string; subTe: string; subEn: string; accent: string; icon: typeof Shield }
+  > = {
+    citizen: {
+      labelTe: 'పౌరులు',
+      labelEn: 'Citizen',
+      titleTe: 'గ్రామ పౌరుల లాగిన్',
+      titleEn: 'Citizen Login',
+      subTe: 'సమస్యలు నమోదు చేయడానికి, ఫిర్యాదు స్థితి ట్రాక్ చేయడానికి & గ్రామ సభ సూచనల కోసం సైన్ ఇన్ చేయండి.',
+      subEn: 'Sign in with verified credentials to submit complaints, track status, and participate in suggestions and polls.',
+      accent: '#1B6B3A',
+      icon: ShieldCheck,
+    },
+    ward_member: {
+      labelTe: 'వార్డు సభ్యుడు',
+      labelEn: 'Ward Member',
+      titleTe: 'వార్డు సభ్యుల లాగిన్ (1–8)',
+      titleEn: 'Ward Member Login (1–8)',
+      subTe: 'అడ్మిన్ ధృవీకరించిన వార్డు సభ్యుల ఖాతా మరియు వార్డు కేటాయింపు ద్వారా మాత్రమే అనుమతులు లభిస్తాయి.',
+      subEn: 'Requires an Administrator-approved account with an assigned ward. Selecting this tab never grants permissions.',
+      accent: '#356E78',
+      icon: Users,
+    },
+    sarpanch: {
+      labelTe: 'సర్పంచ్',
+      labelEn: 'Sarpanch',
+      titleTe: 'సర్పంచ్ అధికారిక లాగిన్',
+      titleEn: 'Sarpanch Login',
+      subTe: `${data.meta.sarpanch.nameTe} — అధికారిక పాత్ర సర్వర్/Firestore ధృవీకరణ ద్వారా మాత్రమే వర్తిస్తుంది.`,
+      subEn: `${data.meta.sarpanch.name} — Official privileges apply only to the verified Sarpanch account.`,
+      accent: '#D97724',
+      icon: Crown,
+    },
+    secretary: {
+      labelTe: 'కార్యదర్శి',
+      labelEn: 'Secretary',
+      titleTe: 'పంచాయతీ కార్యదర్శి లాగిన్',
+      titleEn: 'Panchayat Secretary Login',
+      subTe: 'అడ్మిన్ ఆమోదించిన పంచాయతీ కార్యదర్శి ఖాతాకు మాత్రమే రికార్డులు, పన్ను రసీదులు & నివేదికల అనుమతి ఉంటుంది.',
+      subEn: 'Access is granted only to an Administrator-approved Panchayat Secretary account.',
+      accent: '#223B38',
+      icon: ClipboardCheck,
+    },
+    admin: {
+      labelTe: 'అడ్మిన్',
+      labelEn: 'Admin',
+      titleTe: 'సిస్టమ్ అడ్మినిస్ట్రేటర్ లాగిన్',
+      titleEn: 'Admin Login',
+      subTe: 'వినియోగదారుల పాత్రలు, ఆడిట్ లాగ్‌లు, డేటా బ్యాకప్ & సిస్టమ్ ఆరోగ్య పర్యవేక్షణ. కేవలం అడ్మిన్ ఖాతాకు మాత్రమే.',
+      subEn: 'Restricted strictly to authorized Administrator accounts verified by Firebase Auth and Firestore rules.',
+      accent: '#A62B22',
+      icon: Shield,
+    },
+    temple_committee: {
+      labelTe: 'ఆలయ కమిటీ',
+      labelEn: 'Temple Comm.',
+      titleTe: 'దేవాలయ కమిటీ లాగిన్',
+      titleEn: 'Temple Committee Login',
+      subTe: 'శివాలయం, రామాలయం లేదా ఆంజనేయ స్వామి ఆలయ కమిటీ సభ్యులకు అడ్మిన్ కేటాయించిన అనుమతులు మాత్రమే వర్తిస్తాయి.',
+      subEn: 'Restricted to explicitly verified and Admin-authorized temple committee members per temple.',
+      accent: '#8C3B2B',
+      icon: Landmark,
+    },
+  };
 
-  const RoleIcon = roleHeader.icon;
+  const activeCfg = roleConfig[roleView];
+  const RoleIcon = activeCfg.icon;
 
   return (
     <div id="main-content" className="relative min-h-[calc(100vh-140px)] flex items-center justify-center px-4 sm:px-6 py-10 overflow-hidden bg-[#FAF9F3]">
@@ -449,11 +513,11 @@ export function LoginView({
         loop
         muted
         playsInline
-        className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none select-none"
+        className="absolute inset-0 w-full h-full object-cover opacity-15 pointer-events-none select-none"
       />
-      <div className="absolute inset-0 bg-gradient-to-b from-[#FAF9F3]/80 via-[#FAF9F3]/75 to-[#FAF9F3]/90 pointer-events-none" />
+      <div className="absolute inset-0 bg-gradient-to-b from-[#FAF9F3]/85 via-[#FAF9F3]/80 to-[#FAF9F3]/95 pointer-events-none" />
 
-      <div className="relative z-10 w-full max-w-lg space-y-4 fade-in">
+      <div className="relative z-10 w-full max-w-xl space-y-4 fade-in">
         <button
           type="button"
           onClick={() => onSwitchMode('home')}
@@ -463,72 +527,69 @@ export function LoginView({
           <span>{isTe ? 'హోమ్ పేజీకి తిరిగి వెళ్లండి' : 'Back to Homepage'}</span>
         </button>
 
-        {/* Role Context Tabs */}
-        <div className="grid grid-cols-3 gap-1 p-1 bg-white/95 border border-[#DFE3D5] rounded-xl shadow-xs">
-          {([
-            { id: 'login-public', label: isTe ? 'ప్రజలు' : 'Public' },
-            { id: 'login-ward', label: isTe ? 'వార్డు సభ్యుడు' : 'Ward Member' },
-            { id: 'login-sarpanch', label: isTe ? 'సర్పంచ్' : 'Sarpanch' },
-          ] as const).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => onSwitchMode(t.id)}
-              className={`py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                mode === t.id
-                  ? 'bg-[#1B6B3A] text-white'
-                  : 'text-[#455B50] hover:text-[#162E21]'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+        {/* 6 Separate Role Login Tabs (Display context only — never grants permissions) */}
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1 bg-white/95 border border-[#DFE3D5] rounded-xl shadow-xs">
+          {(Object.keys(roleConfig) as LoginPortalRole[]).map((rk) => {
+            const cfg = roleConfig[rk];
+            const active = roleView === rk;
+            return (
+              <button
+                key={rk}
+                type="button"
+                onClick={() => setRoleView(rk)}
+                className={`py-2 px-1.5 rounded-lg text-[11px] font-semibold transition cursor-pointer truncate ${
+                  active ? 'bg-[#1B6B3A] text-white' : 'text-[#455B50] hover:text-[#162E21]'
+                }`}
+              >
+                {isTe ? cfg.labelTe : cfg.labelEn}
+              </button>
+            );
+          })}
         </div>
 
         {/* Main Card */}
         <div className="bg-white/95 backdrop-blur-md border border-[#DFE3D5] rounded-2xl shadow-lg overflow-hidden">
-          <div className="h-1.5" style={{ backgroundColor: roleHeader.accent }} />
+          <div className="h-1.5" style={{ backgroundColor: activeCfg.accent }} />
           <div className="p-6 sm:p-8 space-y-5">
             <div className="flex items-start gap-3.5">
               <img
                 src={PANCHAYAT_LOGO_SRC}
-                alt="Logo"
+                alt="Kokanarayanapalem Gram Panchayat emblem"
                 className="w-12 h-12 rounded-full border border-[#DFE3D5] object-cover shrink-0"
               />
               <div>
                 <h2 className="text-xl font-bold text-[#162E21] flex items-center gap-2">
-                  <RoleIcon className="w-5 h-5" style={{ color: roleHeader.accent }} />
-                  <span>{roleHeader.title}</span>
+                  <RoleIcon className="w-5 h-5 shrink-0" style={{ color: activeCfg.accent }} />
+                  <span>{isTe ? activeCfg.titleTe : activeCfg.titleEn}</span>
                 </h2>
-                <p className="text-xs text-[#455B50] mt-1 leading-relaxed">{roleHeader.sub}</p>
+                <p className="text-xs text-[#455B50] mt-1 leading-relaxed">
+                  {isTe ? activeCfg.subTe : activeCfg.subEn}
+                </p>
               </div>
+            </div>
+
+            {/* Verified Notice */}
+            <div className="rounded-xl bg-[#F4F6EE] border border-[#DFE3D5] px-3.5 py-2.5 text-[11px] text-[#3E5549] leading-relaxed">
+              {isTe
+                ? 'భద్రతా గమనిక: ఇక్కడ పాత్రను ఎంచుకోవడం ద్వారా అధికారం లభించదు. మీ పాత్ర మరియు వార్డు కేటాయింపు అడ్మిన్ ధృవీకరణ ద్వారా Firebase లో నియంత్రించబడతాయి.'
+                : 'Security notice: Selecting a login tab does not grant role permissions. Access is strictly verified server-side and in Firestore rules based on your approved account role.'}
             </div>
 
             {/* Primary Verified Sign-In: Google */}
             <div className="rounded-xl bg-[#EFF5EA] border border-[#CFE0C7] p-3.5 space-y-2">
               <div className="text-xs font-bold text-[#1B6B3A]">
-                {isTe
-                  ? 'అధికారిక స్మార్ట్ పంచాయతీ సైన్ ఇన్ (Google)'
-                  : 'Official Smart Panchayat Sign-In (Google)'}
+                {isTe ? 'Google ఖాతాతో ధృవీకరించిన సైన్ ఇన్' : 'Verified Google Sign-In'}
               </div>
-              <p className="text-[11px] text-[#455B50]">
-                {isTe
-                  ? 'తక్షణ ధృవీకరణతో వాయిస్ ఫిర్యాదులు, రియల్-టైమ్ అలర్ట్లు, గ్రామ సభ ఓటింగ్ మరియు వార్డు/సర్పంచ్ డ్యాష్‌బోర్డులు తెరుచుకుంటాయి.'
-                  : 'Instant verified sign-in for routed voice complaints, real-time notifications, one-vote polls, and official dashboards.'}
-              </p>
               <button
                 type="button"
                 onClick={async () => {
                   try {
                     await onSignInGoogle();
-                    onSwitchMode('home');
+                    onSwitchMode(roleView === 'temple_committee' ? 'temples' : roleView === 'citizen' ? 'home' : 'dashboard');
                   } catch (e) {
                     const formatted = formatFirebasePhoneAuthError(e, lang);
-                    if (formatted.isConfigIssue) {
-                      setSetupHint(formatted.message);
-                    } else {
-                      onToast(e instanceof Error ? e.message : 'Sign-in cancelled.', 'error');
-                    }
+                    if (formatted.isConfigIssue) setSetupHint(formatted.message);
+                    else onToast(e instanceof Error ? e.message : 'Sign-in cancelled.', 'error');
                   }
                 }}
                 className="w-full py-2.5 rounded-lg bg-[#1B6B3A] hover:bg-[#14532D] text-white text-xs sm:text-sm font-bold cursor-pointer transition"
@@ -537,39 +598,31 @@ export function LoginView({
               </button>
             </div>
 
-            <div className="relative flex items-center justify-center">
-              <div className="border-t border-[#DFE3D5] w-full" />
-              <span className="bg-white px-2 text-[10px] text-[#667B70] uppercase tracking-wider shrink-0">
-                {isTe ? 'లేదా ఇమెయిల్ / ఫోన్ OTP' : 'OR PHONE OTP / EMAIL'}
-              </span>
-              <div className="border-t border-[#DFE3D5] w-full" />
-            </div>
-
-            {/* Auth Method Switch */}
+            {/* Auth Method Switch: Firebase Phone OTP / Email & Password */}
             <div className="grid grid-cols-2 gap-1 p-1 bg-[#F4F6EE] border border-[#DFE3D5] rounded-xl">
               <button
                 type="button"
-                onClick={() => setAuthMethod('email')}
-                className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                  authMethod === 'email'
-                    ? 'bg-white text-[#162E21] shadow-xs border border-[#DFE3D5]'
-                    : 'text-[#455B50] hover:text-[#162E21]'
-                }`}
-              >
-                <Mail className="w-3.5 h-3.5" />
-                <span>{isTe ? 'ఇమెయిల్ & పాస్‌వర్డ్' : 'Email & Password'}</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => setAuthMethod('phone')}
-                className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                className={`py-2 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                   authMethod === 'phone'
                     ? 'bg-white text-[#162E21] shadow-xs border border-[#DFE3D5]'
                     : 'text-[#455B50] hover:text-[#162E21]'
                 }`}
               >
-                <PhoneCall className="w-3.5 h-3.5" />
-                <span>{isTe ? 'ఫోన్ OTP' : 'Phone OTP'}</span>
+                <PhoneCall className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{isTe ? 'మొబైల్ OTP' : 'Mobile OTP'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthMethod('email_password')}
+                className={`py-2 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  authMethod === 'email_password'
+                    ? 'bg-white text-[#162E21] shadow-xs border border-[#DFE3D5]'
+                    : 'text-[#455B50] hover:text-[#162E21]'
+                }`}
+              >
+                <Mail className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{isTe ? 'ఇమెయిల్ & పాస్‌వర్డ్' : 'Email & Password'}</span>
               </button>
             </div>
 
@@ -580,6 +633,7 @@ export function LoginView({
               </div>
             )}
 
+            {/* METHOD 1: Firebase Real-Time Mobile SMS OTP */}
             {authMethod === 'phone' ? (
               <>
                 {captchaHint && (
@@ -593,36 +647,33 @@ export function LoginView({
                   <form onSubmit={handleSendOtp} className="space-y-4 text-sm">
                     <div>
                       <label className="block text-xs font-semibold text-[#455B50] mb-1">
-                        {isTe ? 'మొబైల్ నంబర్ (+91, 10 అంకెలు) *' : 'Mobile Number (+91, 10 Digits) *'}
+                        {isTe ? 'దేశం కోడ్ & మొబైల్ నంబర్ *' : 'Country Code & Mobile Number *'}
                       </label>
-                      <div className="relative">
-                        <PhoneCall className="w-4 h-4 text-[#667B70] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <div className="flex gap-2">
+                        <select
+                          aria-label="Country code"
+                          value={countryCode}
+                          onChange={(e) => setCountryCode(e.target.value)}
+                          className="px-2.5 py-2.5 rounded-lg border border-[#DFE3D5] bg-white text-xs font-semibold text-[#162E21] shrink-0"
+                        >
+                          {COUNTRY_CODES.map((c) => (
+                            <option key={c.code} value={c.code}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
                         <input
                           type="tel"
                           required
                           value={phone}
-                          onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                          placeholder="9848011001"
-                          className="w-full pl-9 pr-3.5 py-2.5 rounded-lg border border-[#DFE3D5] bg-white tabular-nums focus:border-[#1B6B3A] outline-none"
+                          onChange={(e) =>
+                            setPhone(e.target.value.replace(/\D/g, '').slice(0, countryCode === '+91' ? 10 : 14))
+                          }
+                          placeholder={countryCode === '+91' ? '10-digit mobile number' : 'Mobile number'}
+                          className="flex-1 px-3.5 py-2.5 rounded-lg border border-[#DFE3D5] bg-white tabular-nums focus:border-[#1B6B3A] outline-none"
                         />
                       </div>
                     </div>
-
-                    {mode === 'login-ward' && matchedWard && (
-                      <div className="text-xs font-semibold text-[#1B6B3A] bg-[#EFF5EA] border border-[#CFE0C7] rounded-lg px-3 py-2">
-                        {isTe
-                          ? `గుర్తించబడిన వార్డు: వార్డు ${matchedWard.id} — ${matchedWard.memberTe}`
-                          : `Matched Ward: Ward ${matchedWard.id} — ${matchedWard.member}`}
-                      </div>
-                    )}
-
-                    {mode === 'login-sarpanch' && isSarpanchPhone && (
-                      <div className="text-xs font-semibold text-[#9A3412] bg-[#FFF6EC] border border-[#F0CFA6] rounded-lg px-3 py-2">
-                        {isTe
-                          ? 'నమోదిత సర్పంచ్ నంబర్ గుర్తించబడింది. అధికారిక పాత్ర అడ్మిన్ ధృవీకరణ తర్వాత వర్తిస్తుంది.'
-                          : 'Registered Sarpanch number recognized. Official role applies once verified by Admin.'}
-                      </div>
-                    )}
 
                     <div id={RECAPTCHA_CONTAINER_ID} className="flex justify-center min-h-[12px]" />
 
@@ -630,16 +681,16 @@ export function LoginView({
                       type="submit"
                       disabled={sending}
                       className="w-full py-2.5 rounded-lg text-white text-sm font-semibold transition cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
-                      style={{ backgroundColor: roleHeader.accent }}
+                      style={{ backgroundColor: activeCfg.accent }}
                     >
                       {sending && <Loader2 className="w-4 h-4 animate-spin" />}
-                      <span>{isTe ? 'SMS OTP పంపండి' : 'Send SMS OTP'}</span>
+                      <span>{isTe ? 'Firebase SMS OTP పంపండి' : 'Send SMS OTP'}</span>
                     </button>
 
                     <p className="text-[11px] text-[#667B70] leading-relaxed">
                       {isTe
-                        ? 'గమనిక: నిజమైన SMS OTP కోసం Firebase Console లో Phone Sign-In ఎనేబుల్ చేసి ఉండాలి. వార్డు/సర్పంచ్ అధికారిక అనుమతులు అడ్మిన్ కేటాయింపు ద్వారా మాత్రమే మంజూరవుతాయి.'
-                        : 'Note: Real SMS OTP requires Phone Sign-In enabled in Firebase Console. Ward Member and Sarpanch privileges are strictly enforced by Admin role mapping.'}
+                        ? 'నిజమైన SMS OTP Firebase Phone Authentication ద్వారా మాత్రమే పంపబడుతుంది. OTP కోడ్ ఎక్కడా లాగ్ లేదా నిల్వ చేయబడదు.'
+                        : 'Real SMS OTP is delivered exclusively through Firebase Phone Authentication with reCAPTCHA protection. No hardcoded OTPs exist.'}
                     </p>
                   </form>
                 ) : (
@@ -647,8 +698,8 @@ export function LoginView({
                     <div className="bg-[#EFF5EA] border border-[#C8DFBE] rounded-xl p-3.5 text-xs text-[#162E21] flex items-center justify-between gap-2">
                       <span>
                         {isTe
-                          ? `+91 ${normalizePhone(phone)} కు SMS OTP పంపబడింది.`
-                          : `SMS OTP sent to +91 ${normalizePhone(phone)}.`}
+                          ? `${countryCode} ${normalizePhone(phone) || phone} కు OTP పంపబడింది.`
+                          : `SMS OTP sent to ${countryCode} ${normalizePhone(phone) || phone}.`}
                       </span>
                       {secondsLeft > 0 ? (
                         <span className="tabular-nums text-[#455B50] font-semibold">
@@ -671,23 +722,16 @@ export function LoginView({
                       )}
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-semibold text-[#455B50] mb-1">
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-[#455B50]">
                         {isTe ? '6 అంకెల SMS OTP నమోదు చేయండి' : 'Enter 6-Digit SMS OTP'}
                       </label>
-                      <div className="relative">
-                        <KeyRound className="w-4 h-4 text-[#667B70] absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          autoComplete="one-time-code"
-                          maxLength={6}
-                          required
-                          value={otpInput}
-                          onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                          className="w-full pl-10 pr-4 py-2.5 rounded-lg border border-[#DFE3D5] font-mono text-base tracking-[0.25em] focus:border-[#1B6B3A] outline-none"
-                        />
-                      </div>
+                      <OtpDigitInput
+                        value={otpInput}
+                        onChange={setOtpInput}
+                        disabled={verifying}
+                        ariaLabelPrefix="SMS OTP digit"
+                      />
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -701,13 +745,13 @@ export function LoginView({
                         }}
                         className="px-4 py-2.5 rounded-lg border border-[#DFE3D5] text-xs font-semibold text-[#455B50] cursor-pointer"
                       >
-                        {isTe ? 'వెనుకకు' : 'Back'}
+                        {isTe ? 'నంబర్ మార్చండి' : 'Edit Number'}
                       </button>
                       <button
                         type="submit"
-                        disabled={verifying}
+                        disabled={verifying || otpInput.length !== 6}
                         className="flex-1 py-2.5 rounded-lg text-white text-sm font-semibold transition cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
-                        style={{ backgroundColor: roleHeader.accent }}
+                        style={{ backgroundColor: activeCfg.accent }}
                       >
                         {verifying && <Loader2 className="w-4 h-4 animate-spin" />}
                         <span>{isTe ? 'నిర్ధారించి ప్రవేశించండి' : 'Verify & Sign In'}</span>
@@ -717,6 +761,7 @@ export function LoginView({
                 )}
               </>
             ) : pendingVerifyEmail ? (
+              /* Pending Firebase email verification link */
               <div className="rounded-xl bg-[#FFF6EC] border border-[#F0CFA6] p-4 space-y-3 text-xs text-[#6B3A10]">
                 <div className="flex items-start gap-2.5">
                   <MailCheck className="w-5 h-5 text-[#D97724] shrink-0 mt-0.5" />
@@ -726,8 +771,8 @@ export function LoginView({
                     </div>
                     <p className="leading-relaxed">
                       {isTe
-                        ? `${pendingVerifyEmail} కు ధృవీకరణ లింక్ పంపబడింది. మీ ఇన్‌బాక్స్ (లేదా స్పామ్ ఫోల్డర్) లోని లింక్‌ను క్లిక్ చేసిన తర్వాత దిగువ బటన్ నొక్కండి.`
-                        : `A verification link was sent to ${pendingVerifyEmail}. Click the link in your inbox (or spam folder), then press the button below to continue.`}
+                        ? `${pendingVerifyEmail} కు ధృవీకరణ లింక్ పంపబడింది. లింక్ క్లిక్ చేసిన తర్వాత దిగువ బటన్ నొక్కండి.`
+                        : `A verification link was sent to ${pendingVerifyEmail}. Click it in your inbox or spam folder, then press below.`}
                     </p>
                   </div>
                 </div>
@@ -747,7 +792,7 @@ export function LoginView({
                     onClick={handleResendVerification}
                     className="py-2.5 px-3 rounded-lg bg-white border border-[#E6B882] text-[#6B3A10] font-semibold cursor-pointer disabled:opacity-60"
                   >
-                    {isTe ? 'మళ్లీ పంపండి' : 'Resend Email'}
+                    {isTe ? 'మళ్లీ పంపండి' : 'Resend'}
                   </button>
                 </div>
                 <button
@@ -759,32 +804,31 @@ export function LoginView({
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleEmailSubmit} className="space-y-4 text-sm">
-                <div className="flex items-center justify-between border-b border-[#DFE3D5] pb-2">
-                  <div className="flex items-center gap-3 text-xs font-bold">
-                    <button
-                      type="button"
-                      onClick={() => setEmailMode('signin')}
-                      className={`pb-1 border-b-2 transition cursor-pointer ${
-                        emailMode === 'signin'
-                          ? 'border-[#1B6B3A] text-[#1B6B3A]'
-                          : 'border-transparent text-[#667B70] hover:text-[#162E21]'
-                      }`}
-                    >
-                      {isTe ? 'సైన్ ఇన్' : 'Sign In'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEmailMode('signup')}
-                      className={`pb-1 border-b-2 transition cursor-pointer ${
-                        emailMode === 'signup'
-                          ? 'border-[#1B6B3A] text-[#1B6B3A]'
-                          : 'border-transparent text-[#667B70] hover:text-[#162E21]'
-                      }`}
-                    >
-                      {isTe ? 'కొత్త ఖాతా' : 'Create Account'}
-                    </button>
-                  </div>
+              /* METHOD 3: Firebase Email & Password */
+              <form onSubmit={handleEmailPasswordSubmit} className="space-y-4 text-sm">
+                <div className="flex items-center gap-3 border-b border-[#DFE3D5] pb-2 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setEmailMode('signin')}
+                    className={`pb-1 border-b-2 transition cursor-pointer ${
+                      emailMode === 'signin'
+                        ? 'border-[#1B6B3A] text-[#1B6B3A]'
+                        : 'border-transparent text-[#667B70] hover:text-[#162E21]'
+                    }`}
+                  >
+                    {isTe ? 'సైన్ ఇన్' : 'Sign In'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEmailMode('signup')}
+                    className={`pb-1 border-b-2 transition cursor-pointer ${
+                      emailMode === 'signup'
+                        ? 'border-[#1B6B3A] text-[#1B6B3A]'
+                        : 'border-transparent text-[#667B70] hover:text-[#162E21]'
+                    }`}
+                  >
+                    {isTe ? 'కొత్త ఖాతా' : 'Create Account'}
+                  </button>
                 </div>
 
                 {emailMode === 'signup' && (
@@ -799,7 +843,7 @@ export function LoginView({
                         autoComplete="name"
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
-                        placeholder={isTe ? 'ఉదా: రమేష్ కుమార్' : 'e.g. Ramesh Kumar'}
+                        placeholder={isTe ? 'మీ పూర్తి పేరు' : 'Your full name'}
                         className="w-full pl-9 pr-3.5 py-2.5 rounded-lg border border-[#DFE3D5] bg-white focus:border-[#1B6B3A] outline-none"
                       />
                     </div>
@@ -837,8 +881,8 @@ export function LoginView({
                         className="text-[11px] font-semibold text-[#1B6B3A] hover:underline cursor-pointer disabled:opacity-60"
                       >
                         {resetBusy
-                          ? (isTe ? 'పంపబడుతోంది...' : 'Sending...')
-                          : (isTe ? 'పాస్‌వర్డ్ మర్చిపోయారా?' : 'Forgot Password?')}
+                          ? isTe ? 'పంపబడుతోంది...' : 'Sending...'
+                          : isTe ? 'పాస్‌వర్డ్ మర్చిపోయారా?' : 'Forgot Password?'}
                       </button>
                     )}
                   </div>
@@ -851,7 +895,7 @@ export function LoginView({
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder={emailMode === 'signup' ? (isTe ? 'కనీసం 6 అక్షరాలు' : 'Min 6 characters') : '••••••••'}
+                      placeholder={emailMode === 'signup' ? 'Min 6 characters' : '••••••••'}
                       className="w-full pl-9 pr-10 py-2.5 rounded-lg border border-[#DFE3D5] bg-white focus:border-[#1B6B3A] outline-none"
                     />
                     <button
@@ -869,133 +913,20 @@ export function LoginView({
                   type="submit"
                   disabled={emailBusy}
                   className="w-full py-2.5 rounded-lg text-white text-sm font-semibold transition cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
-                  style={{ backgroundColor: roleHeader.accent }}
+                  style={{ backgroundColor: activeCfg.accent }}
                 >
                   {emailBusy && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>
                     {emailMode === 'signup'
-                      ? (isTe ? 'ఖాతా సృష్టించండి' : 'Create Account')
-                      : (isTe ? 'ఇమెయిల్‌తో సైన్ ఇన్' : 'Sign In with Email')}
+                      ? isTe ? 'ఖాతా సృష్టించండి' : 'Create Account'
+                      : isTe ? 'ఇమెయిల్‌తో సైన్ ఇన్' : 'Sign In with Email'}
                   </span>
                 </button>
-
-                <p className="text-[11px] text-[#667B70] leading-relaxed">
-                  {isTe
-                    ? 'కొత్త ఖాతా కోసం ఇమెయిల్ ధృవీకరణ తప్పనిసరి. వార్డు/సర్పంచ్ అనుమతులు అడ్మిన్ కేటాయింపు ద్వారా మాత్రమే మంజూరవుతాయి.'
-                    : 'Email verification is required before accessing protected Gram Panchayat actions. Official Ward Member and Sarpanch roles are assigned by Admin.'}
-                </p>
               </form>
             )}
-
-            {/* Quick Demo Role Preview (Read-Only Safe Sandbox) */}
-            <div className="pt-4 border-t border-[#DFE3D5] space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold text-[#162E21] flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-[#D97724]" />
-                    <span>
-                      {isTe
-                        ? 'త్వరిత డెమో రోల్ ప్రివ్యూ (10 ఖాతాలు)'
-                        : 'Quick Demo Role Preview (10 Accounts)'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#667B70] mt-0.5 leading-snug">
-                    {isTe
-                      ? 'ప్రతి పాత్ర యొక్క డ్యాష్‌బోర్డును తక్షణమే పరీక్షించండి. ఇది సురక్షిత రీడ్-ఓన్లీ ప్రివ్యూ — అసలు డేటా మార్పులు మరియు వ్యక్తిగత రికార్డులకు Firebase సైన్-ఇన్ తప్పనిసరి.'
-                      : 'Preview each role-based dashboard instantly. Read-only sandbox — real saves and private records stay protected by Firebase Auth.'}
-                  </p>
-                </div>
-              </div>
-
-              {/* Public Villager & Sarpanch */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onEnterDemoRole({
-                      type: 'public',
-                      ward: 1,
-                      name: isTe ? 'డెమో గ్రామస్తుడు' : 'Demo Villager',
-                      phone: '',
-                    });
-                  }}
-                  className="p-2.5 rounded-xl border border-[#CFE0C7] bg-[#EFF5EA] hover:bg-[#E1EDE0] text-left transition cursor-pointer flex items-center gap-2.5"
-                >
-                  <div className="w-8 h-8 rounded-lg bg-[#1B6B3A] text-white flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-[#162E21] truncate">
-                      {isTe ? 'ప్రజలు / గ్రామస్తుడు' : 'Public Villager'}
-                    </div>
-                    <div className="text-[10px] text-[#455B50] truncate">
-                      {isTe ? 'డెమో ప్రివ్యూ' : 'Citizen view'}
-                    </div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onEnterDemoRole({
-                      type: 'sarpanch',
-                      ward: null,
-                      name: isTe ? data.meta.sarpanch.nameTe : data.meta.sarpanch.name,
-                      phone: '',
-                    });
-                  }}
-                  className="p-2.5 rounded-xl border border-[#F0CFA6] bg-[#FFF6EC] hover:bg-[#FDEBD6] text-left transition cursor-pointer flex items-center gap-2.5"
-                >
-                  <div className="w-8 h-8 rounded-lg bg-[#D97724] text-white flex items-center justify-center shrink-0">
-                    <Crown className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-[#6B3A10] truncate">
-                      {isTe ? 'సర్పంచ్ (అన్ని వార్డులు)' : 'Sarpanch (All Wards)'}
-                    </div>
-                    <div className="text-[10px] text-[#9A3412] truncate">
-                      {isTe ? data.meta.sarpanch.nameTe : data.meta.sarpanch.name}
-                    </div>
-                  </div>
-                </button>
-              </div>
-
-              {/* All 8 Ward Members */}
-              <div className="space-y-1.5">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[#455B50] flex items-center gap-1">
-                  <Users className="w-3 h-3 text-[#356E78]" />
-                  <span>{isTe ? '8 వార్డు సభ్యుల ప్రివ్యూ' : '8 Ward Members'}</span>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                  {data.wards.map((w) => (
-                    <button
-                      key={w.id}
-                      type="button"
-                      onClick={() => {
-                        onEnterDemoRole({
-                          type: 'ward',
-                          ward: w.id,
-                          name: isTe ? w.memberTe || w.member : w.member,
-                          phone: '',
-                        });
-                      }}
-                      className="px-2.5 py-2 rounded-lg border border-[#D4E2E5] bg-[#F4F8F9] hover:bg-[#E4EEF0] hover:border-[#356E78] text-left transition cursor-pointer"
-                    >
-                      <div className="text-[11px] font-bold text-[#223B38]">
-                        {isTe ? `వార్డు ${w.id}` : `Ward ${w.id}`}
-                      </div>
-                      <div className="text-[10px] text-[#455B50] truncate">
-                        {isTe ? w.memberTe || w.te : w.member || w.name}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
           </div>
         </div>
       </div>
     </div>
   );
 }
-

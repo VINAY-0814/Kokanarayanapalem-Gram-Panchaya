@@ -48,7 +48,6 @@ interface SchemePageProps {
   audit: DuplicateAuditResult;
   role: SessionRole;
   sessionVerified: boolean;
-  isDemoSandbox?: boolean;
   smartUser?: SmartUserProfile | null;
   schemeApplications: SchemeApplication[];
   onAddBeneficiary: (b: Beneficiary) => void;
@@ -68,7 +67,6 @@ export function SchemePage({
   audit,
   role,
   sessionVerified,
-  isDemoSandbox = false,
   smartUser,
   schemeApplications,
   onAddBeneficiary,
@@ -81,8 +79,7 @@ export function SchemePage({
   const isAuthorizedOfficial =
     (sessionVerified && role.type === 'sarpanch') ||
     Boolean(smartUser && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role));
-  // Demo Sandbox unlocks interactive welfare forms locally while keeping citizen PII strictly masked
-  const isSarpanch = isAuthorizedOfficial || (isDemoSandbox && role.type === 'sarpanch');
+  const isSarpanch = isAuthorizedOfficial;
 
   const [subTab, setSubTab] = useState<'eligibility' | 'disbursements' | 'applications'>('eligibility');
   const [wardFilter, setWardFilter] = useState('all');

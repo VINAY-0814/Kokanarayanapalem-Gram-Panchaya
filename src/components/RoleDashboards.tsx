@@ -10,7 +10,12 @@ import {
   Shield,
   Users,
 } from 'lucide-react';
-import type { Beneficiary, Lang, SessionRole, SmartUserRole, Ward } from '../types/portal';
+import type { Beneficiary, Lang, OfficialRepresentative, SmartUserRole, Ward } from '../types/portal';
+import {
+  getOfficialSarpanch,
+  getOfficialWardMember,
+  VILLAGE_LOCATION,
+} from '../data/officialRepresentatives';
 import {
   adminUpdateUserRole,
   escalateComplaint,
@@ -33,33 +38,36 @@ import {
   type ComplaintStatus,
 } from '../lib/smartData';
 import {
-  acknowledgeBroadcastAlert,
   fetchNotificationChannels,
-  fetchWardInboxBroadcasts,
   uploadMediaFile,
   type NotificationChannelInfo,
-  type WardBroadcastOutcomeDto,
   type WardInboxAlertDto,
 } from '../lib/smartApi';
-import { compressImage } from '../utils/portalHelpers';
+import {
+  acknowledgeWardBroadcastInFirestore,
+  makeBroadcastAckId,
+  subscribeWardBroadcastAcks,
+  subscribeWardBroadcasts,
+  type FirestoreWardBroadcast,
+  type FirestoreWardBroadcastAck,
+} from '../lib/broadcastStore';
 import { AdminNotificationsPanel } from './AdminNotificationsPanel';
+import { AdminRepresentativesPanel } from './AdminRepresentativesPanel';
+import { AdminSystemHealthPanel } from './AdminSystemHealthPanel';
 import { AudioPlayer } from './AudioPlayer';
 import { DataImportPanel } from './DataImportPanel';
 import { PublicComplaintMap } from './PublicComplaintMap';
+import { RepresentativeAvatar } from './RepresentativeAvatar';
 import { SarpanchBroadcastPanel } from './SarpanchBroadcastPanel';
 
 interface RoleDashboardsProps {
   lang: Lang;
   wards: Ward[];
+  representatives?: OfficialRepresentative[];
   complaints: SmartComplaint[];
   beneficiaries?: Beneficiary[];
   existingLedgerIds?: string[];
   user: SmartUserProfile | null;
-  demoPreviewRole?: SessionRole | null;
-  onDemoUpdateComplaint?: (complaintId: string, patch: Partial<SmartComplaint>) => void;
-  onDemoImportBeneficiaries?: (items: Beneficiary[]) => void;
-  onDemoImportLedger?: (entries: import('../types/portal').LedgerEntry[]) => void;
-  onDemoVerifyBeneficiaries?: (ids: string[], status: 'Verified' | 'Pending Verification' | 'Flagged') => void;
   onSignInGoogle: () => Promise<void>;
   onOpenVoiceComplaint: () => void;
   onMigrateSeedToFirestore?: () => Promise<number>;
@@ -73,15 +81,11 @@ type DashTab = 'development' | 'ward' | 'sarpanch' | 'admin';
 export function RoleDashboards({
   lang,
   wards,
+  representatives,
   complaints,
   beneficiaries = [],
   existingLedgerIds = [],
   user,
-  demoPreviewRole = null,
-  onDemoUpdateComplaint,
-  onDemoImportBeneficiaries,
-  onDemoImportLedger,
-  onDemoVerifyBeneficiaries,
   onSignInGoogle,
   onOpenVoiceComplaint,
   onMigrateSeedToFirestore,
@@ -90,11 +94,7 @@ export function RoleDashboards({
   onToast,
 }: RoleDashboardsProps) {
   const isTe = lang === 'te';
-  const [tab, setTab] = useState<DashTab>(() => {
-    if (demoPreviewRole?.type === 'sarpanch') return 'sarpanch';
-    if (demoPreviewRole?.type === 'ward') return 'ward';
-    return 'development';
-  });
+  const [tab, setTab] = useState<DashTab>('development');
   const [selected, setSelected] = useState<SmartComplaint | null>(null);
   const [nextStatus, setNextStatus] = useState<ComplaintStatus>('Acknowledged');
   const [noteText, setNoteText] = useState('');
@@ -114,66 +114,16 @@ export function RoleDashboards({
   const [channels, setChannels] = useState<NotificationChannelInfo | null>(null);
   const [loadingAdmin, setLoadingAdmin] = useState(false);
 
-  // Two-way Ward Member Alert Acknowledgment state
-  const [wardAlerts, setWardAlerts] = useState<WardInboxAlertDto[]>([]);
+  // Two-way Ward Member Alert Acknowledgment state (live Firestore)
+  const [fsBroadcasts, setFsBroadcasts] = useState<FirestoreWardBroadcast[]>([]);
+  const [fsAcks, setFsAcks] = useState<FirestoreWardBroadcastAck[]>([]);
   const [loadingAlerts, setLoadingAlerts] = useState(false);
   const [ackingId, setAckingId] = useState<string | null>(null);
   const [ackNotes, setAckNotes] = useState<Record<string, string>>({});
-  const [demoBroadcasts, setDemoBroadcasts] = useState<WardBroadcastOutcomeDto[]>(() => {
-    const nowIso = new Date().toISOString();
-    const allIds = [1, 2, 3, 4, 5, 6, 7, 8];
-    return [
-      {
-        broadcastId: 'DEMO-BCAST-001',
-        createdAt: nowIso,
-        title: 'Water Supply Alert',
-        transcriptTe:
-          'ఈరోజు సాయంత్రం 5 గంటలకు ట్యాంక్ మరమ్మతు కారణంగా తాగునీటి సరఫరా 2 గంటలు ఆలస్యమవుతుంది. మీ వార్డు ప్రజలకు వెంటనే తెలియజేయండి.',
-        translationEn:
-          'Drinking water supply will be delayed by 2 hours this evening due to tank repair. Please inform ward residents.',
-        priority: 'High',
-        isUrgent: false,
-        targetWards: allIds,
-        senderName: 'Sarpanch (Demo)',
-        messageBody: '',
-        recipients: allIds.map((wId) => ({
-          logId: `DEMO-LOG-W${wId}`,
-          ward: wId,
-          wardNameEn: `Ward ${wId}`,
-          wardNameTe: `వార్డు ${wId}`,
-          recipientName: `Ward ${wId} Member`,
-          maskedPhone: '••••',
-          status: 'queued',
-          providerStatus: 'demo_simulated',
-          whatsappStatus: 'queued',
-          acknowledgedAt: null,
-        })),
-        summary: { total: 8, sent: 0, queued: 8, delivered: 0, failed: 0, acknowledged: 0 },
-        twilioConfigured: false,
-        whatsappConfigured: false,
-        isDemoSimulated: true,
-      },
-    ];
-  });
 
   const isOfficial = user && ['admin', 'sarpanch', 'secretary'].includes(user.role);
   const isWardMember = user?.role === 'ward_member' && user.ward >= 1;
-  const isDemoSandbox = !user && Boolean(demoPreviewRole);
-  const isDemoWard = isDemoSandbox && demoPreviewRole?.type === 'ward' && Boolean(demoPreviewRole.ward);
-  const isDemoSarpanch = isDemoSandbox && demoPreviewRole?.type === 'sarpanch';
-  const effectiveWardNum = isWardMember
-    ? user.ward
-    : isDemoWard
-      ? demoPreviewRole?.ward || 0
-      : 0;
-
-  useEffect(() => {
-    if (!user && demoPreviewRole) {
-      if (demoPreviewRole.type === 'sarpanch') setTab('sarpanch');
-      else if (demoPreviewRole.type === 'ward') setTab('ward');
-      else setTab('development');
-    }
-  }, [user, demoPreviewRole]);
+  const effectiveWardNum = isWardMember ? user.ward : 0;
 
   useEffect(() => {
     fetchNotificationChannels().then(setChannels).catch(() => undefined);
@@ -194,58 +144,33 @@ export function RoleDashboards({
 
   useEffect(() => {
     if (tab !== 'ward') return;
-    if (!user || isDemoSandbox) return;
-    if (!isWardMember && !isOfficial) return;
-    const wNum = isWardMember ? user.ward : effectiveWardNum || 1;
-    setLoadingAlerts(true);
-    fetchWardInboxBroadcasts(wNum)
-      .then(setWardAlerts)
-      .catch(() => undefined)
-      .finally(() => setLoadingAlerts(false));
-  }, [tab, user, isDemoSandbox, isWardMember, isOfficial, effectiveWardNum]);
-
-  const handleAcknowledgeAlert = async (alertItem: WardInboxAlertDto) => {
-    const note = (ackNotes[alertItem.broadcastId] || '').trim();
-    if (!user && isDemoSandbox) {
-      const nowIso = new Date().toISOString();
-      const actor = demoPreviewRole?.name || `Ward ${alertItem.ward} Member`;
-      setDemoBroadcasts((prev) =>
-        prev.map((b) => {
-          if (b.broadcastId !== alertItem.broadcastId) return b;
-          const nextRecipients = b.recipients.map((r) =>
-            r.ward === alertItem.ward
-              ? { ...r, acknowledgedAt: r.acknowledgedAt || nowIso, acknowledgedBy: actor, ackNote: note || undefined }
-              : r
-          );
-          return {
-            ...b,
-            recipients: nextRecipients,
-            summary: {
-              ...b.summary,
-              acknowledged: nextRecipients.filter((r) => Boolean(r.acknowledgedAt)).length,
-            },
-          };
-        })
-      );
-      onToast(
-        isTe ? 'డెమో సాండ్‌బాక్స్‌లో అలర్ట్ నిర్ధారించబడింది.' : 'Alert acknowledged in Demo Sandbox!',
-        'success'
-      );
+    if (!user || (!isWardMember && !isOfficial)) {
+      setFsBroadcasts([]);
+      setFsAcks([]);
+      setLoadingAlerts(false);
       return;
     }
+    setLoadingAlerts(true);
+    const unsubB = subscribeWardBroadcasts(user, (items) => {
+      setFsBroadcasts(items);
+      setLoadingAlerts(false);
+    });
+    const unsubA = subscribeWardBroadcastAcks(user, setFsAcks);
+    return () => {
+      unsubB();
+      unsubA();
+    };
+  }, [tab, user, isWardMember, isOfficial]);
 
+  const handleAcknowledgeAlert = async (alertItem: WardInboxAlertDto) => {
+    if (!user) return;
+    const note = (ackNotes[alertItem.broadcastId] || '').trim();
     setAckingId(alertItem.broadcastId);
     try {
-      const updated = await acknowledgeBroadcastAlert({
-        broadcastId: alertItem.broadcastId,
-        ward: alertItem.ward,
-        ackNote: note,
-      });
-      setWardAlerts((prev) =>
-        prev.map((a) => (a.broadcastId === updated.broadcastId ? updated : a))
-      );
+      await acknowledgeWardBroadcastInFirestore(alertItem.broadcastId, alertItem.ward, note, user);
+      setAckNotes((prev) => ({ ...prev, [alertItem.broadcastId]: '' }));
       onToast(
-        isTe ? 'సర్పంచ్‌కు మీ నిర్ధారణ పంపబడింది!' : 'Confirmation sent back to Sarpanch!',
+        isTe ? 'సర్పంచ్‌కు మీ నిర్ధారణ Firestore లో సేవ్ అయింది!' : 'Confirmation saved to Firestore for Sarpanch!',
         'success'
       );
     } catch (err) {
@@ -308,35 +233,6 @@ export function RoleDashboards({
       );
       return;
     }
-    if (!user && isDemoSandbox) {
-      let demoAfterUrl = selected.afterPhotoUrl;
-      if (afterPhotoFile) {
-        try {
-          demoAfterUrl = await compressImage(afterPhotoFile, 800, 0.72);
-        } catch {
-          // ignore preview failure
-        }
-      }
-      onDemoUpdateComplaint?.(selected.complaintId, {
-        status: nextStatus,
-        assignedStaffName: staffName.trim() || selected.assignedStaffName,
-        resolutionNoteTe: noteText.trim() || `స్థితి ${getStatusLabel(nextStatus, 'te')} గా మార్చబడింది.`,
-        resolutionNoteEn: noteText.trim() || `Status changed to ${nextStatus}.`,
-        rejectionReason: nextStatus === 'Rejected' ? rejectReason.trim() : selected.rejectionReason,
-        afterPhotoUrl: demoAfterUrl,
-      });
-      onToast(
-        isTe
-          ? 'డెమో సాండ్‌బాక్స్‌లో ఫిర్యాదు స్థితి మార్చబడింది (లైవ్ DB మార్చబడదు).'
-          : 'Updated complaint status in Demo Sandbox (local only).',
-        'success'
-      );
-      setSelected(null);
-      setNoteText('');
-      setAfterPhotoFile(null);
-      setRejectReason('');
-      return;
-    }
     if (!user) return;
     setUpdating(true);
     try {
@@ -379,18 +275,6 @@ export function RoleDashboards({
       );
       return;
     }
-    if (!user && isDemoSandbox) {
-      onDemoUpdateComplaint?.(priorityTarget.complaintId, { priority: newPriority });
-      onToast(
-        isTe
-          ? `డెమో సాండ్‌బాక్స్‌లో ప్రాధాన్యత ${newPriority} గా మార్చబడింది.`
-          : `Updated priority to ${newPriority} in Demo Sandbox.`,
-        'success'
-      );
-      setPriorityTarget(null);
-      setPriorityReason('');
-      return;
-    }
     if (!user) return;
     try {
       await overrideComplaintPriority({
@@ -413,20 +297,6 @@ export function RoleDashboards({
   };
 
   const handleEscalate = async (c: SmartComplaint) => {
-    if (!user && isDemoSandbox) {
-      onDemoUpdateComplaint?.(c.complaintId, {
-        escalated: true,
-        escalatedCount: (c.escalatedCount || 0) + 1,
-        lastEscalatedMs: Date.now(),
-      });
-      onToast(
-        isTe
-          ? 'డెమో సాండ్‌బాక్స్‌లో రిమైండర్ ఎస్కలేషన్ నమోదైంది.'
-          : 'Escalation simulated in Demo Sandbox (local only).',
-        'success'
-      );
-      return;
-    }
     if (!user) return;
     try {
       await escalateComplaint(
@@ -592,13 +462,41 @@ export function RoleDashboards({
       {/* 2. Ward Member Dashboard */}
       {tab === 'ward' && (
         <div className="space-y-4">
-          {isDemoWard ? (
-            <div className="rounded-xl bg-[#E4EEF0] border border-[#B8D0D5] px-4 py-2.5 text-xs text-[#223B38] font-medium">
-              {isTe
-                ? `డెమో సాండ్‌బాక్స్: వార్డు ${effectiveWardNum} సభ్యుడి వీక్షణ (అన్ని ఫీచర్లు స్థానికంగా పనిచేస్తాయి). లైవ్ DB మార్పులు & నిజమైన SMS పంపబడవు.`
-                : `Demo Sandbox: Interactive Ward ${effectiveWardNum} Member workspace (local only). Acknowledge Sarpanch alerts and update complaints safely without touching live data.`}
-            </div>
-          ) : !isWardMember && !isOfficial && (
+          {/* Official Ward Member Identity Banner */}
+          {(() => {
+            const activeWardNum = effectiveWardNum >= 1 ? effectiveWardNum : 1;
+            const rep = getOfficialWardMember(activeWardNum, representatives);
+            const wardMeta = wards.find((w) => w.id === activeWardNum);
+            if (!rep) return null;
+            return (
+              <div className="rounded-2xl bg-white border-2 border-[#356E78]/40 p-4 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+                <div className="flex items-center gap-3.5">
+                  <RepresentativeAvatar
+                    src={rep.photoURL}
+                    name={rep.fullName}
+                    size="lg"
+                    ringColor="#356E78"
+                  />
+                  <div>
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#356E78]">
+                      {isTe ? `${activeWardNum}వ వార్డు అధికారిక ప్రతినిధి` : `Official Ward ${activeWardNum} Representative`}
+                    </div>
+                    <div className="text-lg font-extrabold text-[#162E21]">
+                      {isTe ? rep.fullNameTe : rep.fullName}
+                    </div>
+                    <div className="text-xs text-[#455B50] font-medium">
+                      {isTe ? `${rep.fullName} · ${wardMeta?.te || ''}` : `${rep.fullNameTe} · ${wardMeta?.name || ''}`}
+                    </div>
+                  </div>
+                </div>
+                <span className="px-3 py-1 rounded-full bg-[#E4EEF0] text-[#223B38] text-xs font-extrabold">
+                  {isTe ? `వార్డు ${activeWardNum}` : `Ward ${activeWardNum}`}
+                </span>
+              </div>
+            );
+          })()}
+
+          {!isWardMember && !isOfficial && (
             <div className="rounded-xl bg-[#FFF6EC] border border-[#F0CFA6] p-4 text-xs text-[#6B3A10]">
               {isTe
                 ? 'వార్డు సభ్యుడి ఖాతాతో సైన్ ఇన్ చేసినప్పుడు కేవలం మీ వార్డు ఫిర్యాదులు మాత్రమే కనిపిస్తాయి మరియు స్థితి మార్చడానికి అనుమతి ఉంటుంది.'
@@ -606,31 +504,33 @@ export function RoleDashboards({
             </div>
           )}
 
-          {/* Two-Way Alerts from Sarpanch Inbox */}
+          {/* Two-Way Alerts from Sarpanch Inbox (live Firestore) */}
           {(() => {
             const viewWard = effectiveWardNum >= 1 ? effectiveWardNum : 1;
-            const visibleAlerts: WardInboxAlertDto[] = isDemoSandbox
-              ? demoBroadcasts
-                  .filter((b) => b.targetWards.includes(viewWard))
-                  .map((b) => {
-                    const rec = b.recipients.find((r) => r.ward === viewWard);
-                    return {
-                      logId: rec?.logId || b.broadcastId,
-                      broadcastId: b.broadcastId,
-                      ward: viewWard,
-                      title: b.title,
-                      transcriptTe: b.transcriptTe,
-                      translationEn: b.translationEn,
-                      priority: b.priority,
-                      isUrgent: b.isUrgent,
-                      status: rec?.status || 'queued',
-                      createdAt: b.createdAt,
-                      acknowledgedAt: rec?.acknowledgedAt || null,
-                      acknowledgedBy: rec?.acknowledgedBy,
-                      ackNote: rec?.ackNote,
-                    };
-                  })
-              : wardAlerts;
+            const ackMap = new Map<string, FirestoreWardBroadcastAck>();
+            for (const a of fsAcks) {
+              ackMap.set(a.id, a);
+            }
+            const visibleAlerts: WardInboxAlertDto[] = fsBroadcasts
+              .filter((b) => b.targetWards.includes(viewWard))
+              .map((b) => {
+                const ack = ackMap.get(makeBroadcastAckId(b.id, viewWard));
+                return {
+                  logId: makeBroadcastAckId(b.id, viewWard),
+                  broadcastId: b.id,
+                  ward: viewWard,
+                  title: b.title,
+                  transcriptTe: b.transcriptTe,
+                  translationEn: b.translationEn,
+                  priority: b.priority,
+                  isUrgent: b.isUrgent,
+                  status: b.smsStatus || 'queued',
+                  createdAt: b.createdAt,
+                  acknowledgedAt: ack?.acknowledgedAt || null,
+                  acknowledgedBy: ack?.acknowledgedByName,
+                  ackNote: ack?.ackNote,
+                };
+              });
 
             return (
               <div className="bg-white rounded-2xl border border-[#DFE3D5] overflow-hidden">
@@ -689,7 +589,7 @@ export function RoleDashboards({
                               )}
                             </div>
                           ) : (
-                            (isWardMember || isOfficial || isDemoWard || isDemoSarpanch) && (
+                            (isWardMember || isOfficial) && (
                               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
                                 <input
                                   type="text"
@@ -868,16 +768,12 @@ export function RoleDashboards({
                     </label>
                     <button
                       type="button"
-                      disabled={updating || (!isWardMember && !isOfficial && !isDemoWard && !isDemoSarpanch)}
+                      disabled={updating || (!isWardMember && !isOfficial)}
                       onClick={handleSaveStatusUpdate}
                       className="w-full py-2.5 rounded-xl bg-[#1B6B3A] disabled:opacity-50 text-white font-bold flex items-center justify-center gap-2 cursor-pointer"
                     >
                       {updating ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                      <span>
-                        {isDemoWard || isDemoSarpanch
-                          ? (isTe ? 'డెమోలో స్థితి సేవ్ చేయండి' : 'Save Status (Demo Sandbox)')
-                          : (isTe ? 'స్థితి సేవ్ చేయండి' : 'Save Status Update')}
-                      </span>
+                      <span>{isTe ? 'స్థితి సేవ్ చేయండి' : 'Save Status Update'}</span>
                     </button>
                   </div>
                 </>
@@ -894,13 +790,38 @@ export function RoleDashboards({
       {/* 3. Sarpanch / Secretary Dashboard */}
       {tab === 'sarpanch' && (
         <div className="space-y-4">
-          {isDemoSarpanch && (
-            <div className="rounded-xl bg-[#FFF6EC] border border-[#F0CFA6] px-4 py-2.5 text-xs text-[#6B3A10] font-medium">
-              {isTe
-                ? 'డెమో సాండ్‌బాక్స్: సర్పంచ్ ప్రధాన వీక్షణ. తెలుగు వాయిస్-అలర్ట్ SMS ప్రసారం, SLA ఎస్కలేషన్ మరియు ప్రాధాన్యత మార్పులను ఇక్కడే స్థానికంగా పరీక్షించండి (లైవ్ DB/SMS పంపబడవు).'
-                : 'Demo Sandbox: Sarpanch dashboard is interactive locally. Test Telugu voice-alert SMS broadcasts, SLA escalation, and priority adjustments without sending real SMS or changing live records.'}
-            </div>
-          )}
+          {/* Official Sarpanch Identity Header */}
+          {(() => {
+            const sarpanchInfo = getOfficialSarpanch(representatives);
+            return (
+              <div className="rounded-2xl bg-white border-2 border-[#D97724]/45 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+                <div className="flex items-center gap-4">
+                  <RepresentativeAvatar
+                    src={sarpanchInfo.photoURL}
+                    name={sarpanchInfo.fullName}
+                    size="xl"
+                    ringColor="#D97724"
+                    className="w-20 h-20 border-[3px]"
+                  />
+                  <div>
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#9A3412]">
+                      {isTe ? 'గ్రామ సర్పంచ్ · Sarpanch Dashboard' : 'Sarpanch, Kokanarayanapalem Gram Panchayat'}
+                    </div>
+                    <h3 className="text-xl font-extrabold text-[#162E21] mt-0.5">
+                      {isTe ? sarpanchInfo.fullNameTe : sarpanchInfo.fullName}
+                    </h3>
+                    <div className="text-xs text-[#455B50] font-medium">
+                      {isTe ? sarpanchInfo.fullName : sarpanchInfo.fullNameTe} · {isTe ? `${VILLAGE_LOCATION.mandalTe}, ${VILLAGE_LOCATION.districtTe}` : `${VILLAGE_LOCATION.mandal}, ${VILLAGE_LOCATION.district}`}
+                    </div>
+                  </div>
+                </div>
+                <span className="px-3 py-1 rounded-full bg-[#FFF6EC] border border-[#F0CFA6] text-[#9A3412] text-xs font-extrabold">
+                  {isTe ? 'అన్ని 8 వార్డులు' : 'All 8 Wards'}
+                </span>
+              </div>
+            );
+          })()}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="rounded-2xl bg-red-50 border border-red-200 p-4">
               <div className="text-xs font-semibold text-red-700">
@@ -924,16 +845,14 @@ export function RoleDashboards({
             </div>
           </div>
 
-          {(user?.role === 'sarpanch' || user?.role === 'admin' || isDemoSarpanch) && (
+          {(user?.role === 'sarpanch' || user?.role === 'admin') && (
             <SarpanchBroadcastPanel
               lang={lang}
               wards={wards}
-              senderName={user?.displayName || demoPreviewRole?.name || 'Sarpanch'}
-              isDemoSandbox={isDemoSarpanch && !isOfficial}
+              senderName={user.displayName || 'Sarpanch'}
+              actor={user}
               twilioConfigured={Boolean(channels?.sms?.configured)}
               whatsappConfigured={Boolean(channels?.whatsapp?.configured)}
-              externalDemoBroadcasts={demoBroadcasts}
-              onDemoBroadcastCreated={(b) => setDemoBroadcasts((prev) => [b, ...prev].slice(0, 15))}
               onToast={onToast}
             />
           )}
@@ -944,28 +863,11 @@ export function RoleDashboards({
                 <Clock className="w-4 h-4 text-[#D97724]" />
                 <span>{isTe ? 'అన్ని వార్డుల పర్యవేక్షణ & ఎస్కలేషన్' : 'Central Monitor & Escalation Queue'}</span>
               </div>
-              {(isOfficial || isDemoSarpanch) && onRunSlaSweep && (
+              {isOfficial && onRunSlaSweep && (
                 <button
                   type="button"
                   disabled={sweepingSla}
                   onClick={async () => {
-                    if (!user && isDemoSarpanch) {
-                      const overdueItems = complaints.filter((c) => isComplaintOverdue(c));
-                      overdueItems.slice(0, 5).forEach((c) =>
-                        onDemoUpdateComplaint?.(c.complaintId, {
-                          escalated: true,
-                          escalatedCount: (c.escalatedCount || 0) + 1,
-                          lastEscalatedMs: Date.now(),
-                        })
-                      );
-                      onToast(
-                        isTe
-                          ? `డెమో SLA తనిఖీ: ${overdueItems.slice(0, 5).length} ఫిర్యాదులు ఎస్కలేట్ చేయబడ్డాయి.`
-                          : `Demo SLA check: ${overdueItems.slice(0, 5).length} overdue issue(s) escalated locally.`,
-                        'success'
-                      );
-                      return;
-                    }
                     setSweepingSla(true);
                     try {
                       const n = await onRunSlaSweep();
@@ -1049,7 +951,7 @@ export function RoleDashboards({
                       <span className="px-2.5 py-1 rounded-lg bg-[#EFF5EA] text-[#1B6B3A] font-bold">
                         {getStatusLabel(c.status, lang)}
                       </span>
-                      {(isOfficial || isDemoSarpanch) && c.status !== 'Resolved' && c.status !== 'Rejected' && (
+                      {isOfficial && c.status !== 'Resolved' && c.status !== 'Rejected' && (
                         <>
                           <button
                             type="button"
@@ -1087,6 +989,18 @@ export function RoleDashboards({
       {/* 4. Administrator Dashboard */}
       {tab === 'admin' && (
         <div className="space-y-4">
+          <AdminSystemHealthPanel
+            lang={lang}
+            isAdmin={user?.role === 'admin'}
+            stats={{
+              complaints: complaints.length,
+              beneficiaries: beneficiaries.length,
+              ledgerEntries: existingLedgerIds.length,
+              users: allUsers.length,
+            }}
+            onToast={onToast}
+          />
+
           {/* Unified Firestore Village Data Migration */}
           {isOfficial && onMigrateSeedToFirestore && (
             <div className="rounded-2xl bg-[#EFF5EA] border border-[#CFE0C7] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
@@ -1155,30 +1069,11 @@ export function RoleDashboards({
             </div>
           </div>
 
-          {!isOfficial && !isDemoSarpanch ? (
+          {!isOfficial ? (
             <div className="rounded-xl bg-[#FFF6EC] border border-[#F0CFA6] p-4 text-xs text-[#6B3A10]">
               {isTe
                 ? 'యూజర్ పాత్రలు, వార్డు కేటాయింపులు, అధికారిక ఫోన్ నంబర్లు మరియు నోటిఫికేషన్ లాగ్‌లను నిర్వహించడానికి అడ్మిన్ ఖాతాతో సైన్ ఇన్ చేయండి.'
                 : 'Sign in with an Administrator account to manage official contact numbers, SMS notification history, user roles, and audit logs.'}
-            </div>
-          ) : isDemoSarpanch && !isOfficial ? (
-            <div className="space-y-4">
-              <div className="rounded-xl bg-[#FFF6EC] border border-[#F0CFA6] px-4 py-3 text-xs text-[#6B3A10]">
-                {isTe
-                  ? 'డెమో సాండ్‌బాక్స్ అడ్మిన్ వీక్షణ: CSV/Excel దిగుమతి, ఆధార్ మాస్కింగ్ మరియు బల్క్ ధృవీకరణ ఇక్కడే పరీక్షించవచ్చు. లైవ్ SMS లాగ్‌లు మరియు యూజర్ పాత్ర మార్పులకు నిజమైన అడ్మిన్ సైన్-ఇన్ అవసరం.'
-                  : 'Demo Sandbox Admin view: Test CSV/Excel import, Aadhaar masking, and bulk beneficiary verification interactively below. Real SMS logs, official phone directory, and user roles stay protected behind Admin sign-in.'}
-              </div>
-              <DataImportPanel
-                lang={lang}
-                beneficiaries={beneficiaries}
-                existingLedgerIds={existingLedgerIds}
-                actorName={demoPreviewRole?.name || 'Demo Sarpanch'}
-                isDemoSandbox
-                onDemoImportBeneficiaries={onDemoImportBeneficiaries}
-                onDemoImportLedger={onDemoImportLedger}
-                onDemoVerifyBeneficiaries={onDemoVerifyBeneficiaries}
-                onToast={onToast}
-              />
             </div>
           ) : loadingAdmin ? (
             <div className="py-8 flex justify-center">
@@ -1186,6 +1081,12 @@ export function RoleDashboards({
             </div>
           ) : (
             <div className="space-y-4">
+              <AdminRepresentativesPanel
+                lang={lang}
+                representatives={representatives || []}
+                user={user}
+                onToast={onToast}
+              />
               <AdminNotificationsPanel
                 lang={lang}
                 canEditContacts={user?.role === 'admin' || user?.role === 'sarpanch'}
@@ -1204,6 +1105,7 @@ export function RoleDashboards({
                 beneficiaries={beneficiaries}
                 existingLedgerIds={existingLedgerIds}
                 actorName={user?.displayName || 'Official'}
+                actorUser={user}
                 onToast={onToast}
               />
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

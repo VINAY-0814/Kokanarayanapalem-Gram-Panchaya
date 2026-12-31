@@ -30,9 +30,11 @@ import {
   getStatusLabel,
   readAloudText,
 } from '../lib/smartData';
+import { getOfficialWardMember } from '../data/officialRepresentatives';
 import { uploadMediaFile } from '../lib/smartApi';
 import { AudioPlayer } from './AudioPlayer';
 import { PublicComplaintMap } from './PublicComplaintMap';
+import { RepresentativeAvatar } from './RepresentativeAvatar';
 import { Modal } from './Modal';
 
 interface SmartComplaintsSectionProps {
@@ -486,8 +488,19 @@ export function SmartComplaintsSection({
                     <span className="font-bold text-[#1B6B3A]">
                       {getStatusLabel(c.status, lang)}
                     </span>
-                    <span className="text-[#667B70]">
-                      {c.assignedWardMemberName || `Ward ${c.ward}`}
+                    <span className="inline-flex items-center gap-1.5 text-[#455B50] font-medium">
+                      <RepresentativeAvatar
+                        src={getOfficialWardMember(c.ward)?.photoURL}
+                        name={getOfficialWardMember(c.ward)?.fullName || c.assignedWardMemberName || `Ward ${c.ward}`}
+                        size="xs"
+                        ringColor="#356E78"
+                        className="w-5 h-5"
+                      />
+                      <span className="truncate max-w-[180px]">
+                        {isTe
+                          ? getOfficialWardMember(c.ward)?.fullNameTe || c.assignedWardMemberName || `వార్డు ${c.ward}`
+                          : getOfficialWardMember(c.ward)?.fullName || c.assignedWardMemberName || `Ward ${c.ward}`}
+                      </span>
                     </span>
                   </div>
                   <div className="grid grid-cols-6 gap-1">

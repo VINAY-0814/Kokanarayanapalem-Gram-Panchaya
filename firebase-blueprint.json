@@ -141,6 +141,7 @@
         "recipientRole": { "type": "string", "enum": ["citizen", "ward_member", "sarpanch", "secretary", "admin"] },
         "recipientWard": { "type": "integer" },
         "complaintId": { "type": "string", "maxLength": 64 },
+        "suggestionId": { "type": "string", "maxLength": 64 },
         "titleTe": { "type": "string", "maxLength": 180 },
         "titleEn": { "type": "string", "maxLength": 180 },
         "bodyTe": { "type": "string", "maxLength": 600 },
@@ -326,6 +327,335 @@
         "updatedAt": { "type": "string" },
         "updatedBy": { "type": "string", "maxLength": 120 }
       }
+    },
+    "Temple": {
+      "title": "Temple",
+      "description": "Independent temple profile and transactionally maintained financial balances for Shivalayam, Ramalayam, and Sri Anjaneya Swamy Temple.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["shivalayam", "ramalayam", "anjaneya"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "nameTe": { "type": "string", "maxLength": 140 },
+        "deity": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "location": { "type": "string", "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "timings": { "type": "string", "maxLength": 160 },
+        "contactVerified": { "type": "string", "maxLength": 120 },
+        "openingBalance": { "type": "number" },
+        "totalDonations": { "type": "number" },
+        "totalOtherIncome": { "type": "number" },
+        "totalExpenses": { "type": "number" },
+        "pendingExpenses": { "type": "number" },
+        "availableBalance": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "nameTe", "openingBalance", "totalDonations", "totalOtherIncome", "totalExpenses", "pendingExpenses", "availableBalance", "updatedAt"]
+    },
+    "TempleDonation": {
+      "title": "TempleDonation",
+      "description": "Public non-PII donation ledger entry isolated strictly by templeId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "templeId": { "type": "string", "enum": ["shivalayam", "ramalayam", "anjaneya"] },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "maxLength": 80 },
+        "date": { "type": "string", "maxLength": 20 },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "UPI", "Bank Transfer", "Other"] },
+        "receiptNumber": { "type": "string", "maxLength": 64 },
+        "donorPublicLabel": { "type": "string", "maxLength": 120 },
+        "recordedByUid": { "type": "string", "maxLength": 128 },
+        "verified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "templeId", "amount", "category", "date", "paymentMethod", "receiptNumber", "recordedByUid", "createdAt"]
+    },
+    "TempleDonationPrivate": {
+      "title": "TempleDonationPrivate",
+      "description": "Isolated donor PII (full name without public consent, contact phone/email, payment ref).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "templeId": { "type": "string", "enum": ["shivalayam", "ramalayam", "anjaneya"] },
+        "donorName": { "type": "string", "maxLength": 120 },
+        "donorContact": { "type": "string", "maxLength": 120 },
+        "paymentRef": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "templeId"]
+    },
+    "TempleExpense": {
+      "title": "TempleExpense",
+      "description": "Per-temple expense record with approval workflow and private bill attachment metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "templeId": { "type": "string", "enum": ["shivalayam", "ramalayam", "anjaneya"] },
+        "category": { "type": "string", "maxLength": 80 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 20 },
+        "approvalStatus": { "type": "string", "enum": ["Pending", "Approved", "Rejected"] },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "templeId", "category", "amount", "date", "approvalStatus", "submittedByUid", "createdAt"]
+    },
+    "TempleMaintenance": {
+      "title": "TempleMaintenance",
+      "description": "Maintenance requests and completion history isolated per temple.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "templeId": { "type": "string", "enum": ["shivalayam", "ramalayam", "anjaneya"] },
+        "title": { "type": "string", "maxLength": 180 },
+        "priority": { "type": "string", "enum": ["Low", "Medium", "High", "Urgent"] },
+        "status": { "type": "string", "enum": ["Submitted", "Under Review", "Approved", "Work Assigned", "In Progress", "Completed", "Rejected"] },
+        "estimatedCost": { "type": "number" },
+        "submittedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "templeId", "title", "priority", "status", "submittedByUid"]
+    },
+    "TempleCommittee": {
+      "title": "TempleCommittee",
+      "description": "Verified temple committee members and granular per-temple permissions (no private contacts).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "templeId": { "type": "string", "enum": ["shivalayam", "ramalayam", "anjaneya"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "designation": { "type": "string", "maxLength": 80 },
+        "isActive": { "type": "boolean" },
+        "publishPublic": { "type": "boolean" }
+      },
+      "required": ["id", "templeId", "name", "designation", "isActive", "publishPublic"]
+    },
+    "TempleEvent": {
+      "title": "TempleEvent",
+      "description": "Bilingual festival, pooja, and Annadanam calendar entries per temple.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "templeId": { "type": "string", "enum": ["shivalayam", "ramalayam", "anjaneya"] },
+        "name": { "type": "string", "maxLength": 180 },
+        "date": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["Upcoming", "Ongoing", "Completed", "Cancelled"] }
+      },
+      "required": ["id", "templeId", "name", "date", "status"]
+    },
+    "TempleReceipt": {
+      "title": "TempleReceipt",
+      "description": "Immutable verifiable donation receipt keyed by unique receiptNumber.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "receiptNumber": { "type": "string", "maxLength": 64 },
+        "donationId": { "type": "string", "maxLength": 80 },
+        "templeId": { "type": "string", "enum": ["shivalayam", "ramalayam", "anjaneya"] },
+        "amount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "receiptNumber", "donationId", "templeId", "amount", "createdAt"]
+    },
+    "TempleAuditLog": {
+      "title": "TempleAuditLog",
+      "description": "Immutable append-only audit trail for temple finances and governance changes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "templeId": { "type": "string", "enum": ["shivalayam", "ramalayam", "anjaneya"] },
+        "action": { "type": "string", "maxLength": 80 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "templeId", "action", "entityId", "actorUid", "summary", "createdAt"]
+    },
+    "TempleInventoryItem": {
+      "title": "TempleInventoryItem",
+      "description": "Per-temple inventory stock register for pooja materials, lamps, cleaning supplies, and provisions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "templeId": { "type": "string", "enum": ["shivalayam", "ramalayam", "anjaneya"] },
+        "name": { "type": "string", "maxLength": 140 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "reorderLevel": { "type": "number" }
+      },
+      "required": ["id", "templeId", "name", "quantity", "unit", "reorderLevel"]
+    },
+    "TempleCommitteeMeeting": {
+      "title": "TempleCommitteeMeeting",
+      "description": "Temple management committee meeting notes and decisions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "templeId": { "type": "string", "enum": ["shivalayam", "ramalayam", "anjaneya"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "title": { "type": "string", "maxLength": 180 },
+        "decisions": { "type": "string", "maxLength": 2000 },
+        "recordedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "templeId", "date", "title", "decisions", "recordedByUid"]
+    },
+    "VillageSuggestion": {
+      "title": "VillageSuggestion",
+      "description": "Citizen village development suggestion with duplicate-vote protected tally.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "maxLength": 80 },
+        "ward": { "type": "integer" },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Open", "Under Review", "Planned", "In Progress", "Completed", "Declined"] },
+        "votesCount": { "type": "integer" }
+      },
+      "required": ["id", "title", "description", "ward", "authorUid", "status", "votesCount"]
+    },
+    "SuggestionVote": {
+      "title": "SuggestionVote",
+      "description": "Deterministic single-vote record keyed by suggestionId_uid.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 210 },
+        "suggestionId": { "type": "string", "maxLength": 80 },
+        "voterUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "suggestionId", "voterUid"]
+    },
+    "PublicAsset": {
+      "title": "PublicAsset",
+      "description": "Village public infrastructure asset register with condition and inspection dates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "maxLength": 160 },
+        "ward": { "type": "integer" },
+        "condition": { "type": "string", "enum": ["Good", "Fair", "Needs Repair", "Out of Service"] }
+      },
+      "required": ["id", "name", "ward", "condition"]
+    },
+    "EmergencyContact": {
+      "title": "EmergencyContact",
+      "description": "Admin-verified local emergency and important contact directory entries.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "nameEn": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 24 }
+      },
+      "required": ["id", "nameEn", "phone"]
+    },
+    "WardBroadcast": {
+      "title": "WardBroadcast",
+      "description": "Sarpanch voice-alert broadcasts persisted durably in Firestore for ward members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 120 },
+        "transcriptTe": { "type": "string", "maxLength": 1200 },
+        "translationEn": { "type": "string", "maxLength": 1200 },
+        "priority": { "type": "string", "enum": ["Emergency", "High", "Medium", "Low"] },
+        "isUrgent": { "type": "boolean" },
+        "targetWards": { "type": "array" },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "messageBody": { "type": "string", "maxLength": 2500 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "title", "transcriptTe", "priority", "isUrgent", "targetWards", "senderUid", "senderName", "messageBody", "createdAt"]
+    },
+    "WardBroadcastAck": {
+      "title": "WardBroadcastAck",
+      "description": "Immutable per-ward acknowledgment receipt keyed by broadcastId_W{ward}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "broadcastId": { "type": "string", "maxLength": 64 },
+        "ward": { "type": "integer" },
+        "acknowledgedByUid": { "type": "string", "maxLength": 128 },
+        "acknowledgedByName": { "type": "string", "maxLength": 120 },
+        "ackNote": { "type": "string", "maxLength": 300 },
+        "acknowledgedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "broadcastId", "ward", "acknowledgedByUid", "acknowledgedByName", "acknowledgedAt"]
+    },
+    "CertificateRequest": {
+      "title": "CertificateRequest",
+      "description": "Private owner-only citizen certificate request tracked by Sarpanch and ward members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["Birth", "Death", "Residence", "Income", "Trade/NOC"] },
+        "applicantName": { "type": "string", "maxLength": 120 },
+        "ward": { "type": "integer" },
+        "houseId": { "type": "string", "maxLength": 32 },
+        "phoneMasked": { "type": "string", "maxLength": 20 },
+        "purpose": { "type": "string", "maxLength": 240 },
+        "feeAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["Submitted", "Under Review", "Ready for Pickup", "Issued", "Rejected"] },
+        "submittedAt": { "type": "string", "maxLength": 24 },
+        "updatedAt": { "type": "string", "maxLength": 24 }
+      },
+      "required": ["id", "ownerUid", "type", "applicantName", "ward", "houseId", "phoneMasked", "purpose", "feeAmount", "status", "submittedAt", "updatedAt"]
+    },
+    "TaxReceipt": {
+      "title": "TaxReceipt",
+      "description": "House and water tax demand/receipt record with owner-only citizen visibility.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "houseId": { "type": "string", "maxLength": 32 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "ward": { "type": "integer" },
+        "taxType": { "type": "string", "enum": ["House Tax", "Water Tax"] },
+        "assessmentYear": { "type": "string", "maxLength": 16 },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["Pending", "Paid"] },
+        "paymentMode": { "type": "string", "enum": ["Cash", "UPI Ref", "Cheque/DD"] },
+        "receiptRef": { "type": "string", "maxLength": 64 },
+        "paidDate": { "type": "string", "maxLength": 24 }
+      },
+      "required": ["id", "houseId", "ownerName", "ward", "taxType", "assessmentYear", "amount", "status"]
+    },
+    "TaxConfig": {
+      "title": "TaxConfig",
+      "description": "Official Panchayat UPI ID and payee name for offline QR display.",
+      "type": "object",
+      "properties": {
+        "upiId": { "type": "string", "maxLength": 100 },
+        "payeeName": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["upiId", "payeeName"]
+    },
+    "TaxClaim": {
+      "title": "TaxClaim",
+      "description": "Verified citizen self-claim request to link unlinked house/water tax bills by House ID and Ward.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "claimantUid": { "type": "string", "maxLength": 128 },
+        "claimantName": { "type": "string", "maxLength": 120 },
+        "houseId": { "type": "string", "maxLength": 32 },
+        "ward": { "type": "integer" },
+        "ownerNameOnBill": { "type": "string", "maxLength": 120 },
+        "phoneMasked": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 120 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "matchedCount": { "type": "integer" },
+        "createdAt": { "type": "string", "maxLength": 24 },
+        "updatedAt": { "type": "string", "maxLength": 24 }
+      },
+      "required": ["id", "claimantUid", "claimantName", "houseId", "ward", "ownerNameOnBill", "phoneMasked", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -408,6 +738,98 @@
     "/notification_logs_citizen/{logId}": {
       "schema": { "$ref": "#/entities/NotificationLogMirror" },
       "description": "Firestore mirror of Citizen receipt and resolution alerts"
+    },
+    "/temples/{templeId}": {
+      "schema": { "$ref": "#/entities/Temple" },
+      "description": "Independent profile and balance totals for each village temple"
+    },
+    "/temple_donations/{donationId}": {
+      "schema": { "$ref": "#/entities/TempleDonation" },
+      "description": "Immutable non-PII donation records per temple"
+    },
+    "/temple_donations_private/{donationId}": {
+      "schema": { "$ref": "#/entities/TempleDonationPrivate" },
+      "description": "Isolated donor contact info (authorized committee & admin only)"
+    },
+    "/temple_expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/TempleExpense" },
+      "description": "Per-temple expense submissions and approvals"
+    },
+    "/temple_maintenance/{reqId}": {
+      "schema": { "$ref": "#/entities/TempleMaintenance" },
+      "description": "Per-temple maintenance requests and completion history"
+    },
+    "/temple_committee/{memberId}": {
+      "schema": { "$ref": "#/entities/TempleCommittee" },
+      "description": "Verified temple committee roster and granular permissions"
+    },
+    "/temple_committee_private/{memberId}": {
+      "schema": { "$ref": "#/entities/TempleCommitteePrivate" },
+      "description": "Isolated verified contact details for temple committee members"
+    },
+    "/temple_events/{eventId}": {
+      "schema": { "$ref": "#/entities/TempleEvent" },
+      "description": "Bilingual festival and religious event calendar per temple"
+    },
+    "/temple_receipts/{receiptNumber}": {
+      "schema": { "$ref": "#/entities/TempleReceipt" },
+      "description": "Immutable verifiable donation receipts"
+    },
+    "/temple_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/TempleAuditLog" },
+      "description": "Immutable temple financial and governance audit log"
+    },
+    "/temple_notifications/{notifId}": {
+      "schema": { "type": "object" },
+      "description": "Firestore-backed temple event and finance notifications (confidential items restricted to Admin, Sarpanch, and finance-permitted committee members)"
+    },
+    "/temple_inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/TempleInventoryItem" },
+      "description": "Per-temple inventory stock register"
+    },
+    "/temple_meetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/TempleCommitteeMeeting" },
+      "description": "Per-temple committee meeting records"
+    },
+    "/suggestions/{suggestionId}": {
+      "schema": { "$ref": "#/entities/VillageSuggestion" },
+      "description": "Village development suggestions with public support votes"
+    },
+    "/suggestion_votes/{voteId}": {
+      "schema": { "$ref": "#/entities/SuggestionVote" },
+      "description": "Deterministic single vote per user per suggestion"
+    },
+    "/public_assets/{assetId}": {
+      "schema": { "$ref": "#/entities/PublicAsset" },
+      "description": "Public infrastructure asset register"
+    },
+    "/emergency_contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/EmergencyContact" },
+      "description": "Admin-verified local emergency contact directory"
+    },
+    "/ward_broadcasts/{broadcastId}": {
+      "schema": { "$ref": "#/entities/WardBroadcast" },
+      "description": "Durable Sarpanch voice-alert broadcasts to ward members"
+    },
+    "/ward_broadcast_acks/{ackId}": {
+      "schema": { "$ref": "#/entities/WardBroadcastAck" },
+      "description": "Immutable per-ward broadcast acknowledgment receipts"
+    },
+    "/certificate_requests/{certId}": {
+      "schema": { "$ref": "#/entities/CertificateRequest" },
+      "description": "Owner-only citizen certificate applications and tracking"
+    },
+    "/tax_receipts/{taxId}": {
+      "schema": { "$ref": "#/entities/TaxReceipt" },
+      "description": "Owner-only house and water tax assessments and receipts"
+    },
+    "/tax_config/{configId}": {
+      "schema": { "$ref": "#/entities/TaxConfig" },
+      "description": "Official Panchayat UPI QR configuration"
+    },
+    "/tax_claims/{claimId}": {
+      "schema": { "$ref": "#/entities/TaxClaim" },
+      "description": "Citizen House ID self-claim requests for linking unlinked house/water tax bills"
     }
   }
 }

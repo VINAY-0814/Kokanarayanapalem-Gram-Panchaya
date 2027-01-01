@@ -84,7 +84,7 @@ export function ProblemsPage({
 
   const isAuthorizedOfficial =
     (sessionVerified && role.type === 'sarpanch') ||
-    Boolean(smartUser && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role));
+    Boolean(smartUser && smartUser.isActive !== false && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role));
 
   const filtered = useMemo(() => {
     return data.problems.filter((p) => {
@@ -212,14 +212,16 @@ export function ProblemsPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => downloadProblemsCSV(data.problems, !isAuthorizedOfficial)}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#DFE3D5] text-[#162E21] hover:border-[#1B6B3A] text-xs font-semibold cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{isTe ? 'CSV డౌన్‌లోడ్' : 'Export CSV'}</span>
-          </button>
+          {isAuthorizedOfficial && (
+            <button
+              type="button"
+              onClick={() => downloadProblemsCSV(data.problems, false)}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#DFE3D5] text-[#162E21] hover:border-[#1B6B3A] text-xs font-semibold cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isTe ? 'CSV డౌన్‌లోడ్' : 'Export CSV'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowReport(true)}

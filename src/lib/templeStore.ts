@@ -27,9 +27,6 @@ import type {
   ExpenseApprovalStatus,
   MaintenanceStatus,
   TempleAuditLog,
-  TempleCommitteeMeeting,
-  TempleCommitteeMember,
-  TempleCommitteePrivate,
   TempleDonation,
   TempleDonationPrivate,
   TempleEvent,
@@ -274,22 +271,6 @@ export function subscribeTempleMaintenance(
   );
 }
 
-export function subscribeTempleCommittee(
-  isAdminOrSarpanch: boolean,
-  onData: (items: TempleCommitteeMember[]) => void
-): Unsubscribe {
-  const q = isAdminOrSarpanch
-    ? query(collection(db, 'temple_committee'), limit(100))
-    : query(collection(db, 'temple_committee'), where('publishPublic', '==', true), limit(100));
-  return onSnapshot(
-    q,
-    (snap) => {
-      onData(snap.docs.map((d) => d.data() as TempleCommitteeMember));
-    },
-    (err) => console.warn('Committee listener warning:', err)
-  );
-}
-
 export function subscribeTempleEvents(
   templeId: TempleId | 'all',
   onData: (items: TempleEvent[]) => void
@@ -344,17 +325,6 @@ export async function fetchTempleDonationPrivate(
   try {
     const snap = await getDoc(doc(db, 'temple_donations_private', donationId));
     return snap.exists() ? (snap.data() as TempleDonationPrivate) : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function fetchTempleCommitteePrivate(
-  memberId: string
-): Promise<TempleCommitteePrivate | null> {
-  try {
-    const snap = await getDoc(doc(db, 'temple_committee_private', memberId));
-    return snap.exists() ? (snap.data() as TempleCommitteePrivate) : null;
   } catch {
     return null;
   }
@@ -924,63 +894,6 @@ export async function updateTempleMaintenanceStatus(
 }
 
 // ============================================================================
-// Committee Management (Deterministic ID supports Firestore RBAC Lookup)
-// ============================================================================
-export async function saveTempleCommitteeMember(
-  member: Omit<TempleCommitteeMember, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
-  privateInfo: { verifiedPhone?: string; verifiedEmail?: string; notes?: string },
-  actor: SmartUserProfile
-): Promise<TempleCommitteeMember> {
-  // Deterministic doc ID `${templeId}_${linkedUid}` enables instant O(1) security rule checks!
-  const cleanUid = (member.linkedUid || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
-  const id =
-    member.id ||
-    (cleanUid ? `${member.templeId}_${cleanUid}` : makeTempleId('COM', member.templeId));
-  const nowIso = new Date().toISOString();
-  const payload: TempleCommitteeMember = {
-    ...member,
-    id,
-    linkedUid: cleanUid,
-    name: member.name.trim().slice(0, 120),
-    nameTe: (member.nameTe || '').trim().slice(0, 140),
-    responsibilities: (member.responsibilities || '').trim().slice(0, 600),
-    photoURL: (member.photoURL || '').trim().slice(0, 1000),
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
-  try {
-    await setDoc(doc(db, 'temple_committee', id), payload, { merge: true });
-    await setDoc(
-      doc(db, 'temple_committee_private', id),
-      {
-        id,
-        templeId: member.templeId,
-        verifiedPhone: (privateInfo.verifiedPhone || '').trim().slice(0, 24),
-        verifiedEmail: (privateInfo.verifiedEmail || '').trim().slice(0, 160),
-        notes: (privateInfo.notes || '').trim().slice(0, 400),
-        updatedAt: nowIso,
-      },
-      { merge: true }
-    );
-    await setDoc(doc(db, 'temple_audit_logs', makeTempleId('AUD', member.templeId)), {
-      id: makeTempleId('AUD', member.templeId),
-      templeId: member.templeId,
-      action: 'SAVE_COMMITTEE_MEMBER',
-      entityType: 'committee',
-      entityId: id,
-      actorUid: actor.uid,
-      actorName: actor.displayName,
-      actorRole: actor.role,
-      summary: `Updated committee member ${payload.name} (${payload.designation})`,
-      createdAt: nowIso,
-    });
-    return payload;
-  } catch (err) {
-    throw handleFirestoreError(err, OperationType.WRITE, 'temple_committee');
-  }
-}
-
-// ============================================================================
 // Festival & Event Management
 // ============================================================================
 export async function saveTempleEvent(
@@ -1025,7 +938,7 @@ export async function saveTempleEvent(
 }
 
 // ============================================================================
-// Temple Inventory (Pooja Materials, Lamps, Cleaning Supplies) & Committee Meetings
+// Temple Inventory (Pooja Materials, Lamps, Cleaning Supplies)
 // ============================================================================
 export function subscribeTempleInventory(
   templeId: TempleId,
@@ -1072,58 +985,6 @@ export async function saveTempleInventoryItem(
   } catch (err) {
     throw handleFirestoreError(err, OperationType.WRITE, 'temple_inventory');
   }
-}
-
-export function subscribeTempleCommitteeMeetings(
-  templeId: TempleId,
-  onData: (items: TempleCommitteeMeeting[]) => void
-): Unsubscribe {
-  const q = query(
-    collection(db, 'temple_meetings'),
-    where('templeId', '==', templeId),
-    limit(100)
-  );
-  return onSnapshot(
-    q,
-    (snap) => {
-      const items = snap.docs
-        .map((d) => d.data() as TempleCommitteeMeeting)
-        .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-      onData(items);
-    },
-    () => onData([])
-  );
-}
-
-export async function saveTempleCommitteeMeeting(
-  meeting: Omit<TempleCommitteeMeeting, 'id' | 'createdAt' | 'recordedByUid' | 'recordedByName'>,
-  actor: SmartUserProfile
-): Promise<TempleCommitteeMeeting> {
-  const id = makeTempleId('TMT', meeting.templeId);
-  const payload: TempleCommitteeMeeting = {
-    ...meeting,
-    id,
-    title: meeting.title.trim().slice(0, 180),
-    titleTe: (meeting.titleTe || '').trim().slice(0, 180),
-    attendees: meeting.attendees.trim().slice(0, 600),
-    decisions: meeting.decisions.trim().slice(0, 2000),
-    recordedByUid: actor.uid,
-    recordedByName: actor.displayName,
-    createdAt: new Date().toISOString(),
-  };
-  try {
-    await setDoc(doc(db, 'temple_meetings', id), payload);
-    return payload;
-  } catch (err) {
-    throw handleFirestoreError(err, OperationType.CREATE, 'temple_meetings');
-  }
-}
-
-export async function seedTempleRecordsFromSandboxToFirebase(
-  _temples: TempleProfile[]
-): Promise<void> {
-  // Intentionally a no-op helper stub to ensure fake/sandbox records never pollute live DB.
-  await Promise.resolve();
 }
 
 // Re-export helpers for direct module consumption

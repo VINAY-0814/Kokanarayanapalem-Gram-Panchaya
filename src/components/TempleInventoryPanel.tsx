@@ -1,16 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Calendar, Package, Plus } from 'lucide-react';
+import { AlertTriangle, Package, Plus } from 'lucide-react';
 import type { Lang } from '../types/portal';
 import type {
-  TempleCommitteeMeeting,
   TempleId,
   TempleInventoryItem,
 } from '../types/temple';
 import type { SmartUserProfile } from '../lib/firestoreService';
 import {
-  saveTempleCommitteeMeeting,
   saveTempleInventoryItem,
-  subscribeTempleCommitteeMeetings,
   subscribeTempleInventory,
 } from '../lib/templeStore';
 import { Modal } from './Modal';
@@ -44,7 +41,6 @@ export function TempleInventoryPanel({
 }: TempleInventoryPanelProps) {
   const isTe = lang === 'te';
   const [items, setItems] = useState<TempleInventoryItem[]>([]);
-  const [meetings, setMeetings] = useState<TempleCommitteeMeeting[]>([]);
 
   // Inventory form modal
   const [invOpen, setInvOpen] = useState(false);
@@ -56,19 +52,10 @@ export function TempleInventoryPanel({
   const [reorderLevel, setReorderLevel] = useState(0);
   const [notes, setNotes] = useState('');
 
-  // Meeting form modal
-  const [mtgOpen, setMtgOpen] = useState(false);
-  const [mtgDate, setMtgDate] = useState(new Date().toISOString().slice(0, 10));
-  const [mtgTitle, setMtgTitle] = useState('');
-  const [mtgAttendees, setMtgAttendees] = useState('');
-  const [mtgDecisions, setMtgDecisions] = useState('');
-
   useEffect(() => {
     const u1 = subscribeTempleInventory(templeId, setItems);
-    const u2 = subscribeTempleCommitteeMeetings(templeId, setMeetings);
     return () => {
       u1();
-      u2();
     };
   }, [templeId]);
 
@@ -99,30 +86,6 @@ export function TempleInventoryPanel({
       onToast(isTe ? 'ఆలయ సామగ్రి వివరాలు సేవ్ అయ్యాయి!' : 'Inventory item saved!', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to save item.', 'error');
-    }
-  };
-
-  const handleSaveMeeting = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!actor) return;
-    try {
-      await saveTempleCommitteeMeeting(
-        {
-          templeId,
-          date: mtgDate,
-          title: mtgTitle,
-          attendees: mtgAttendees,
-          decisions: mtgDecisions,
-        },
-        actor
-      );
-      setMtgOpen(false);
-      setMtgTitle('');
-      setMtgAttendees('');
-      setMtgDecisions('');
-      onToast(isTe ? 'కమిటీ సమావేశ నివేదిక నమోదైంది!' : 'Committee meeting recorded!', 'success');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Unable to save meeting.', 'error');
     }
   };
 
@@ -223,49 +186,6 @@ export function TempleInventoryPanel({
         )}
       </section>
 
-      {/* Committee Meeting Records */}
-      <section className="bg-white rounded-2xl border border-[#DFE3D5] overflow-hidden">
-        <div className="px-5 py-4 bg-[#FAF9F3] border-b border-[#DFE3D5] flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-bold text-sm sm:text-base text-[#162E21] flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-[#D97724]" />
-            <span>{isTe ? 'ఆలయ కమిటీ సమావేశ నివేదికలు' : 'Committee Meeting Records'}</span>
-          </h3>
-          {canManage && actor && (
-            <button
-              type="button"
-              onClick={() => setMtgOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#D97724] text-white text-xs font-bold cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{isTe ? 'సమావేశం నమోదు' : 'Record Meeting'}</span>
-            </button>
-          )}
-        </div>
-
-        {meetings.length === 0 ? (
-          <div className="p-8 text-center text-xs text-[#667B70]">
-            {isTe ? 'రికార్డులు అందుబాటులో లేవు.' : 'No records available.'}
-          </div>
-        ) : (
-          <div className="divide-y divide-[#EBEEE4]">
-            {meetings.map((m) => (
-              <div key={m.id} className="p-4 text-xs space-y-1">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-sm text-[#162E21]">{m.title}</span>
-                  <span className="font-mono text-[#667B70]">{m.date}</span>
-                </div>
-                <div className="text-[#455B50]">
-                  <strong>{isTe ? 'హాజరైనవారు:' : 'Attendees:'}</strong> {m.attendees}
-                </div>
-                <p className="text-[#162E21] leading-relaxed">
-                  <strong>{isTe ? 'తీర్మానాలు:' : 'Decisions:'}</strong> {m.decisions}
-                </p>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
       {/* Inventory Modal */}
       <Modal
         open={invOpen}
@@ -286,26 +206,6 @@ export function TempleInventoryPanel({
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setInvOpen(false)} className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer">{isTe ? 'రద్దు' : 'Cancel'}</button>
             <button type="submit" className="px-4 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-bold cursor-pointer">{isTe ? 'సేవ్ చేయండి' : 'Save'}</button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Committee Meeting Modal */}
-      <Modal
-        open={mtgOpen}
-        onClose={() => setMtgOpen(false)}
-        title={isTe ? 'ఆలయ కమిటీ సమావేశ నమోదు' : 'Record Committee Meeting'}
-      >
-        <form onSubmit={handleSaveMeeting} className="space-y-3 text-xs sm:text-sm">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <input required value={mtgTitle} onChange={(e) => setMtgTitle(e.target.value)} placeholder={isTe ? 'సమావేశ శీర్షిక *' : 'Meeting title *'} className="px-3 py-2 rounded-lg border border-[#DFE3D5]" />
-            <input required type="date" value={mtgDate} onChange={(e) => setMtgDate(e.target.value)} className="px-3 py-2 rounded-lg border border-[#DFE3D5]" />
-          </div>
-          <input required value={mtgAttendees} onChange={(e) => setMtgAttendees(e.target.value)} placeholder={isTe ? 'హాజరైన సభ్యులు *' : 'Attendees *'} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]" />
-          <textarea required rows={3} value={mtgDecisions} onChange={(e) => setMtgDecisions(e.target.value)} placeholder={isTe ? 'తీసుకున్న తీర్మానాలు *' : 'Key decisions taken *'} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]" />
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setMtgOpen(false)} className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer">{isTe ? 'రద్దు' : 'Cancel'}</button>
-            <button type="submit" className="px-4 py-2 rounded-lg bg-[#D97724] text-white text-xs font-bold cursor-pointer">{isTe ? 'నమోదు చేయండి' : 'Save Meeting'}</button>
           </div>
         </form>
       </Modal>

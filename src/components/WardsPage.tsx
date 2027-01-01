@@ -37,6 +37,7 @@ interface WardsPageProps {
   ) => void;
   onZoomPhoto?: (src: string, caption: string) => void;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
+  canExportCsv?: boolean;
 }
 
 export function WardsPage({
@@ -49,6 +50,7 @@ export function WardsPage({
   onUpdateWork,
   onZoomPhoto,
   onToast,
+  canExportCsv = false,
 }: WardsPageProps) {
   const isTe = lang === 'te';
   const [selectedWardId, setSelectedWardId] = useState<number>(1);
@@ -167,22 +169,26 @@ export function WardsPage({
       {/* Top Action Strip */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => downloadWardsCSV(data)}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#DFE3D5] text-[#162E21] hover:border-[#1B6B3A] text-xs font-semibold cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{isTe ? 'వార్డుల CSV' : 'Wards CSV'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => downloadWorksCSV(data.works)}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#DFE3D5] text-[#162E21] hover:border-[#1B6B3A] text-xs font-semibold cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{isTe ? 'పనుల CSV' : 'Works CSV'}</span>
-          </button>
+          {canExportCsv && (
+            <>
+              <button
+                type="button"
+                onClick={() => downloadWardsCSV(data)}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#DFE3D5] text-[#162E21] hover:border-[#1B6B3A] text-xs font-semibold cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{isTe ? 'వార్డుల CSV' : 'Wards CSV'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadWorksCSV(data.works)}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#DFE3D5] text-[#162E21] hover:border-[#1B6B3A] text-xs font-semibold cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{isTe ? 'పనుల CSV' : 'Works CSV'}</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setShowQr(true)}

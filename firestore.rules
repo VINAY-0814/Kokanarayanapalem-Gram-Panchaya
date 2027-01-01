@@ -44,24 +44,32 @@ service cloud.firestore {
       return isSignedIn() && exists(userDocPath(request.auth.uid));
     }
 
+    function userData() {
+      return hasUserDoc() ? get(userDocPath(request.auth.uid)).data : {};
+    }
+
+    function isActiveUser() {
+      return isBootstrappedAdmin() || (hasUserDoc() && (!('isActive' in userData()) || userData().isActive != false));
+    }
+
     function userRole() {
-      return hasUserDoc() ? get(userDocPath(request.auth.uid)).data.role : 'citizen';
+      return hasUserDoc() ? userData().role : 'citizen';
     }
 
     function userWard() {
-      return hasUserDoc() ? get(userDocPath(request.auth.uid)).data.ward : 0;
+      return hasUserDoc() ? userData().ward : 0;
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin() || (isVerified() && userRole() == 'admin');
+      return isBootstrappedAdmin() || (isVerified() && isActiveUser() && userRole() == 'admin');
     }
 
     function isSarpanch() {
-      return isVerified() && userRole() == 'sarpanch';
+      return isVerified() && isActiveUser() && userRole() == 'sarpanch';
     }
 
     function isSecretary() {
-      return isVerified() && userRole() == 'secretary';
+      return isVerified() && isActiveUser() && userRole() == 'secretary';
     }
 
     function isOfficial() {
@@ -69,7 +77,7 @@ service cloud.firestore {
     }
 
     function isWardMemberFor(wardNum) {
-      return isVerified() && userRole() == 'ward_member' && userWard() == wardNum;
+      return isVerified() && isActiveUser() && userRole() == 'ward_member' && userWard() == wardNum;
     }
 
     function isSafeUrl(u) {
@@ -101,6 +109,7 @@ service cloud.firestore {
         && d.role in ['citizen', 'ward_member', 'sarpanch', 'secretary', 'admin']
         && d.ward is int && d.ward >= 0 && d.ward <= 8
         && d.preferredLang in ['te', 'en']
+        && (!('isActive' in d) || d.isActive is bool)
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -156,7 +165,7 @@ service cloud.firestore {
         && d.ward is int && d.ward >= 1 && d.ward <= 8
         && d.category is string && d.category.size() >= 1 && d.category.size() <= 80
         && d.priority in ['Emergency', 'High', 'Medium', 'Low']
-        && d.status in ['Submitted', 'Acknowledged', 'Assigned', 'Work Started', 'Work In Progress', 'Resolved', 'Rejected']
+        && d.status in ['Submitted', 'Assigned', 'Acknowledged', 'In Progress', 'Work Started', 'Work In Progress', 'Escalated', 'Resolved', 'Closed', 'Reopened', 'Rejected']
         && d.originalLang in ['te', 'en']
         && d.descriptionTe is string && d.descriptionTe.size() <= 2000
         && d.descriptionEn is string && d.descriptionEn.size() <= 2000
@@ -358,16 +367,17 @@ service cloud.firestore {
       allow list: if isOfficial() && request.query.limit <= 300;
       allow create: if isValidId(userId) && isVerified()
         && isValidUserProfile(incoming())
-        && incoming().uid == request.auth.uid
-        && request.auth.uid == userId
+        && incoming().uid == userId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().keys().hasAll(['uid', 'displayName', 'role', 'ward', 'preferredLang', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['uid', 'displayName', 'role', 'ward', 'preferredLang', 'createdAt', 'updatedAt'])
-        && (incoming().role == 'citizen' || isAdmin());
+        && incoming().keys().hasOnly(['uid', 'displayName', 'role', 'ward', 'preferredLang', 'isActive', 'createdAt', 'updatedAt'])
+        && (!('isActive' in incoming()) || incoming().isActive == true || isAdmin())
+        && ((request.auth.uid == userId && (incoming().role == 'citizen' || isAdmin())) || isAdmin());
       allow update: if isValidId(userId) && isVerified() && isValidUserProfile(incoming()) && (
         isAdmin() ||
         (request.auth.uid == userId
+          && isActiveUser()
           && incoming().uid == existing().uid
           && incoming().role == existing().role
           && incoming().createdAt == existing().createdAt
@@ -382,8 +392,8 @@ service cloud.firestore {
       allow list: if isOfficial() && request.query.limit <= 20;
       allow create: if isValidId(userId) && isVerified()
         && isValidUserPrivate(incoming())
-        && incoming().uid == request.auth.uid
-        && request.auth.uid == userId
+        && incoming().uid == userId
+        && (request.auth.uid == userId || isAdmin())
         && incoming().updatedAt == request.time
         && incoming().keys().hasOnly(['uid', 'email', 'emailLower', 'phone', 'phoneDigits', 'address', 'updatedAt']);
       allow update: if isValidId(userId) && isVerified() && isValidUserPrivate(incoming())
@@ -433,7 +443,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isValidId(complaintId) && isVerified() && isValidComplaint(incoming())
+      allow update: if isValidId(complaintId) && isVerified() && isActiveUser() && isValidComplaint(incoming())
         && incoming().complaintId == existing().complaintId
         && incoming().reporterUid == existing().reporterUid
         && incoming().createdAt == existing().createdAt
@@ -442,22 +452,33 @@ service cloud.firestore {
           isAdmin() ||
           isSarpanch() ||
           (isSecretary()
-            && !(existing().status in ['Resolved', 'Rejected'])
+            && !(existing().status in ['Closed', 'Rejected'])
+            && incoming().status != 'Closed'
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'priority', 'slaHours', 'assignedStaffName',
               'resolutionNoteTe', 'resolutionNoteEn',
               'escalated', 'escalatedCount', 'lastEscalatedMs', 'updatedAt'
             ])) ||
           (isWardMemberFor(existing().ward)
-            && !(existing().status in ['Resolved', 'Rejected'])
+            && !(existing().status in ['Resolved', 'Closed', 'Rejected'])
+            && incoming().ward == existing().ward
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'assignedStaffName', 'resolutionNoteTe', 'resolutionNoteEn',
-              'rejectionReason', 'afterPhotoMediaId', 'afterPhotoUrl', 'updatedAt'
+              'rejectionReason', 'afterPhotoMediaId', 'afterPhotoUrl',
+              'escalated', 'escalatedCount', 'lastEscalatedMs', 'updatedAt'
             ])) ||
           (request.auth.uid == existing().reporterUid
             && existing().status == 'Resolved'
-            && incoming().status == 'Assigned'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+            && incoming().status in ['Closed', 'Reopened']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (request.auth.uid == existing().reporterUid
+            && !(existing().status in ['Resolved', 'Closed', 'Rejected'])
+            && incoming().status == 'Escalated'
+            && incoming().escalated == true
+            && incoming().escalatedCount == existing().escalatedCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'escalated', 'escalatedCount', 'lastEscalatedMs', 'updatedAt'
+            ]))
         );
 
       allow delete: if isValidId(complaintId) && isAdmin();
@@ -466,8 +487,13 @@ service cloud.firestore {
       match /history/{entryId} {
         allow get: if isValidId(complaintId) && isValidId(entryId);
         allow list: if request.query.limit <= 50;
-        allow create: if isValidId(complaintId) && isValidId(entryId) && isVerified()
+        allow create: if isValidId(complaintId) && isValidId(entryId) && isVerified() && isActiveUser()
           && exists(/databases/$(database)/documents/complaints/$(complaintId))
+          && (
+            isOfficial() ||
+            isWardMemberFor(get(/databases/$(database)/documents/complaints/$(complaintId)).data.ward) ||
+            get(/databases/$(database)/documents/complaints/$(complaintId)).data.reporterUid == request.auth.uid
+          )
           && isValidHistoryEntry(incoming())
           && incoming().actorUid == request.auth.uid
           && incoming().createdAt == request.time;
@@ -505,14 +531,14 @@ service cloud.firestore {
       allow get: if isValidId(notificationId) && isSignedIn() && (
         existing().recipientUid == request.auth.uid ||
         isOfficial() ||
-        isWardMemberFor(existing().recipientWard)
+        (existing().recipientRole == 'ward_member' && isWardMemberFor(existing().recipientWard))
       );
       allow list: if isSignedIn() && (
         resource.data.recipientUid == request.auth.uid ||
         isOfficial() ||
-        (userRole() == 'ward_member' && resource.data.recipientWard == userWard() && resource.data.recipientRole == 'ward_member')
+        (isActiveUser() && userRole() == 'ward_member' && resource.data.recipientWard == userWard() && resource.data.recipientRole == 'ward_member')
       );
-      allow create: if isValidId(notificationId) && isVerified()
+      allow create: if isValidId(notificationId) && isVerified() && isActiveUser()
         && isValidNotification(incoming())
         && incoming().createdByUid == request.auth.uid
         && incoming().createdAt == request.time
@@ -527,13 +553,13 @@ service cloud.firestore {
           && (exists(/databases/$(database)/documents/suggestions/$(incoming().suggestionId))
             || existsAfter(/databases/$(database)/documents/suggestions/$(incoming().suggestionId)))
         ));
-      allow update: if isValidId(notificationId) && isVerified()
+      allow update: if isValidId(notificationId) && isVerified() && isActiveUser()
         && isValidNotification(incoming())
         && incoming().createdAt == existing().createdAt
         && (
           isAdmin() ||
           ((existing().recipientUid == request.auth.uid ||
-            isWardMemberFor(existing().recipientWard) ||
+            (existing().recipientRole == 'ward_member' && isWardMemberFor(existing().recipientWard)) ||
             (isSarpanch() && existing().recipientRole == 'sarpanch'))
             && incoming().diff(existing()).affectedKeys().hasOnly(['read']))
         );
@@ -611,7 +637,7 @@ service cloud.firestore {
       allow get: if isValidId(logId) && isOfficial();
       allow list: if isOfficial() && request.query.limit <= 300;
       allow create: if isValidId(logId)
-        && (isOfficial() || (isVerified() && userRole() == 'ward_member'))
+        && (isOfficial() || (isVerified() && isActiveUser() && userRole() == 'ward_member'))
         && isValidAuditLog(incoming())
         && incoming().actorUid == request.auth.uid
         && incoming().createdAt == request.time;
@@ -672,7 +698,7 @@ service cloud.firestore {
       allow create: if isValidId(meetingId) && isOfficial() && isValidMeeting(incoming());
       allow update: if isValidId(meetingId) && isValidMeeting(incoming()) && (
         isOfficial() ||
-        (isVerified() && userRole() == 'ward_member'
+        (isVerified() && isActiveUser() && userRole() == 'ward_member'
           && incoming().diff(existing()).affectedKeys().hasOnly(['inputs']))
       );
       allow delete: if isValidId(meetingId) && isAdmin();
@@ -760,8 +786,8 @@ service cloud.firestore {
     // Official SMS/WhatsApp Contact Directory & Mirrored Notification Logs
     // =========================================================================
     match /official_contacts/{docId} {
-      allow get: if isValidId(docId) && isOfficial();
-      allow list: if isOfficial();
+      allow get: if isValidId(docId) && (isAdmin() || isSarpanch());
+      allow list: if isAdmin() || isSarpanch();
       allow create, update: if isValidId(docId) && (isAdmin() || isSarpanch());
       allow delete: if isValidId(docId) && isAdmin();
     }
@@ -803,26 +829,26 @@ service cloud.firestore {
     }
 
     match /notification_logs_sarpanch/{logId} {
-      allow get: if isValidId(logId) && isOfficial();
-      allow list: if isOfficial() && request.query.limit <= 300;
+      allow get: if isValidId(logId) && (isAdmin() || isSarpanch());
+      allow list: if (isAdmin() || isSarpanch()) && request.query.limit <= 300;
       allow create: if isValidId(logId) && canLogComplaintSms(incoming()) && isValidSmsLog(incoming(), 'sarpanch');
-      allow update: if isValidId(logId) && isOfficial() && isValidSmsLog(incoming(), 'sarpanch');
+      allow update: if isValidId(logId) && isAdmin() && isValidSmsLog(incoming(), 'sarpanch');
       allow delete: if isValidId(logId) && isAdmin();
     }
 
     match /notification_logs_ward/{logId} {
-      allow get: if isValidId(logId) && (isOfficial() || isWardMemberFor(existing().recipientWard));
-      allow list: if isOfficial() && request.query.limit <= 300;
+      allow get: if isValidId(logId) && (isAdmin() || isSarpanch() || isWardMemberFor(existing().recipientWard));
+      allow list: if (isAdmin() || isSarpanch()) && request.query.limit <= 300;
       allow create: if isValidId(logId) && canLogComplaintSms(incoming()) && isValidSmsLog(incoming(), 'ward_member');
-      allow update: if isValidId(logId) && isOfficial() && isValidSmsLog(incoming(), 'ward_member');
+      allow update: if isValidId(logId) && isAdmin() && isValidSmsLog(incoming(), 'ward_member');
       allow delete: if isValidId(logId) && isAdmin();
     }
 
     match /notification_logs_citizen/{logId} {
-      allow get: if isValidId(logId) && isOfficial();
-      allow list: if isOfficial() && request.query.limit <= 300;
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin() && request.query.limit <= 300;
       allow create: if isValidId(logId) && canLogComplaintSms(incoming()) && isValidSmsLog(incoming(), 'citizen');
-      allow update: if isValidId(logId) && isOfficial() && isValidSmsLog(incoming(), 'citizen');
+      allow update: if isValidId(logId) && isAdmin() && isValidSmsLog(incoming(), 'citizen');
       allow delete: if isValidId(logId) && isAdmin();
     }
 
@@ -831,26 +857,6 @@ service cloud.firestore {
     // =========================================================================
     function isValidTempleId(templeId) {
       return templeId in ['shivalayam', 'ramalayam', 'anjaneya'];
-    }
-
-    function committeePermPath(templeId) {
-      return /databases/$(database)/documents/temple_committee/$(templeId + '_' + request.auth.uid);
-    }
-
-    function isTempleCommitteeMember(templeId) {
-      return isVerified()
-        && isValidTempleId(templeId)
-        && exists(committeePermPath(templeId))
-        && get(committeePermPath(templeId)).data.isActive == true
-        && get(committeePermPath(templeId)).data.verified == true;
-    }
-
-    function hasTemplePerm(templeId, permKey) {
-      return isAdmin() || (
-        isTempleCommitteeMember(templeId)
-        && ('permissions' in get(committeePermPath(templeId)).data)
-        && get(committeePermPath(templeId)).data.permissions[permKey] == true
-      );
     }
 
     function isValidTempleProfile(d) {
@@ -921,25 +927,6 @@ service cloud.firestore {
         && (!('completionPhotoUrls' in d) || (d.completionPhotoUrls is list && d.completionPhotoUrls.size() <= 6 && (d.completionPhotoUrls.size() == 0 || d.completionPhotoUrls[0] is string)));
     }
 
-    function isValidTempleCommittee(d) {
-      return isValidId(d.id)
-        && isValidTempleId(d.templeId)
-        && d.name is string && d.name.size() >= 1 && d.name.size() <= 120
-        && d.designation in [
-          'Temple Committee President',
-          'Secretary',
-          'Treasurer',
-          'Committee Member',
-          'Authorized Temple Representative'
-        ]
-        && d.isActive is bool
-        && d.publishPublic is bool
-        && d.verified is bool
-        && (!('responsibilities' in d) || (d.responsibilities is string && d.responsibilities.size() <= 600))
-        && (!('photoURL' in d) || (d.photoURL is string && d.photoURL.size() <= 1000))
-        && (!('linkedUid' in d) || (d.linkedUid is string && d.linkedUid.size() <= 128));
-    }
-
     function isValidTempleEvent(d) {
       return isValidId(d.id)
         && isValidTempleId(d.templeId)
@@ -984,24 +971,7 @@ service cloud.firestore {
         && incoming().id == templeId;
       allow update: if isValidTempleId(templeId) && isValidTempleProfile(incoming())
         && incoming().id == templeId
-        && (
-          isAdmin() ||
-          (hasTemplePerm(templeId, 'canRecordDonations')
-            && incoming().openingBalance == existing().openingBalance
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'totalDonations', 'totalOtherIncome', 'availableBalance', 'donorCount', 'updatedAt', 'updatedBy'
-            ])) ||
-          (hasTemplePerm(templeId, 'canSubmitExpenses')
-            && incoming().openingBalance == existing().openingBalance
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'pendingExpenseCount', 'updatedAt', 'updatedBy'
-            ])) ||
-          (hasTemplePerm(templeId, 'canApproveExpenses')
-            && incoming().openingBalance == existing().openingBalance
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'totalExpenses', 'availableBalance', 'pendingExpenseCount', 'updatedAt', 'updatedBy'
-            ]))
-        );
+        && isAdmin();
       allow delete: if false;
     }
 
@@ -1013,22 +983,18 @@ service cloud.firestore {
         && isValidTempleDonation(incoming())
         && incoming().id == donationId
         && incoming().recordedByUid == request.auth.uid
-        && hasTemplePerm(incoming().templeId, 'canRecordDonations');
+        && isAdmin();
       allow update, delete: if false;
     }
 
     // Isolated Donor PII (Never Public)
     match /temple_donations_private/{donationId} {
-      allow get: if isValidId(donationId) && isSignedIn() && (
-        isAdmin() || isSarpanch() || hasTemplePerm(existing().templeId, 'canViewFinance')
-      );
-      allow list: if isSignedIn() && (
-        isAdmin() || isSarpanch() || hasTemplePerm(resource.data.templeId, 'canViewFinance')
-      ) && request.query.limit <= 300;
+      allow get: if isValidId(donationId) && isSignedIn() && (isAdmin() || isSarpanch());
+      allow list: if isSignedIn() && (isAdmin() || isSarpanch()) && request.query.limit <= 300;
       allow create: if isValidId(donationId) && isVerified()
         && incoming().id == donationId
         && isValidTempleId(incoming().templeId)
-        && hasTemplePerm(incoming().templeId, 'canRecordDonations')
+        && isAdmin()
         && (!('donorName' in incoming()) || (incoming().donorName is string && incoming().donorName.size() <= 120))
         && (!('donorContact' in incoming()) || (incoming().donorContact is string && incoming().donorContact.size() <= 120))
         && (!('paymentRef' in incoming()) || (incoming().paymentRef is string && incoming().paymentRef.size() <= 120));
@@ -1039,20 +1005,18 @@ service cloud.firestore {
     match /temple_expenses/{expenseId} {
       allow get: if isValidId(expenseId) && (
         existing().approvalStatus == 'Approved' ||
-        isAdmin() || isSarpanch() ||
-        hasTemplePerm(existing().templeId, 'canViewFinance')
+        isAdmin() || isSarpanch()
       );
       allow list: if request.query.limit <= 300 && (
         resource.data.approvalStatus == 'Approved' ||
-        isAdmin() || isSarpanch() ||
-        hasTemplePerm(resource.data.templeId, 'canViewFinance')
+        isAdmin() || isSarpanch()
       );
       allow create: if isValidId(expenseId) && isVerified()
         && isValidTempleExpense(incoming())
         && incoming().id == expenseId
         && incoming().submittedByUid == request.auth.uid
         && incoming().approvalStatus == 'Pending'
-        && hasTemplePerm(incoming().templeId, 'canSubmitExpenses');
+        && isAdmin();
       allow update: if isValidId(expenseId) && isVerified()
         && isValidTempleExpense(incoming())
         && incoming().id == existing().id
@@ -1060,7 +1024,7 @@ service cloud.firestore {
         && incoming().amount == existing().amount
         && existing().approvalStatus == 'Pending'
         && incoming().approvalStatus in ['Approved', 'Rejected']
-        && hasTemplePerm(existing().templeId, 'canApproveExpenses')
+        && isAdmin()
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'approvalStatus', 'approvedByUid', 'approvedByName', 'approvedAt', 'rejectionReason', 'remarks', 'updatedAt'
         ]);
@@ -1075,43 +1039,22 @@ service cloud.firestore {
         && isValidTempleMaintenance(incoming())
         && incoming().id == reqId
         && incoming().submittedByUid == request.auth.uid
-        && (isAdmin() || isSarpanch() || isTempleCommitteeMember(incoming().templeId) || hasTemplePerm(incoming().templeId, 'canManageMaintenance'));
+        && (isAdmin() || isSarpanch());
       allow update: if isValidId(reqId) && isVerified()
         && isValidTempleMaintenance(incoming())
         && incoming().id == existing().id
         && incoming().templeId == existing().templeId
-        && (isAdmin() || isSarpanch() || hasTemplePerm(existing().templeId, 'canManageMaintenance'));
+        && (isAdmin() || isSarpanch());
       allow delete: if false;
     }
 
-    // Temple Management Committee (No Auto-Assigned Officials; Admin-Only Writes)
+    // Deprecated Temple Committee & Meeting Collections (Closed)
     match /temple_committee/{memberId} {
-      allow get: if isValidId(memberId) && (
-        existing().publishPublic == true ||
-        isAdmin() || isSarpanch() ||
-        (isSignedIn() && existing().linkedUid == request.auth.uid)
-      );
-      allow list: if request.query.limit <= 100 && (
-        resource.data.publishPublic == true ||
-        isAdmin() || isSarpanch() ||
-        (isSignedIn() && resource.data.linkedUid == request.auth.uid)
-      );
-      allow create, update: if isValidId(memberId) && isAdmin()
-        && isValidTempleCommittee(incoming())
-        && incoming().id == memberId;
-      allow delete: if isValidId(memberId) && isAdmin();
+      allow read, write: if false;
     }
 
-    // Isolated Private Verified Contact Details for Temple Committee
     match /temple_committee_private/{memberId} {
-      allow get: if isValidId(memberId) && isSignedIn() && (isAdmin() || isSarpanch());
-      allow list: if isSignedIn() && (isAdmin() || isSarpanch()) && request.query.limit <= 100;
-      allow create, update: if isValidId(memberId) && isAdmin()
-        && incoming().id == memberId
-        && isValidTempleId(incoming().templeId)
-        && (!('verifiedPhone' in incoming()) || (incoming().verifiedPhone is string && incoming().verifiedPhone.size() <= 24))
-        && (!('verifiedEmail' in incoming()) || (incoming().verifiedEmail is string && incoming().verifiedEmail.size() <= 160));
-      allow delete: if isValidId(memberId) && isAdmin();
+      allow read, write: if false;
     }
 
     // Temple Festivals & Religious Events Calendar (Public Read)
@@ -1121,41 +1064,35 @@ service cloud.firestore {
       allow create: if isValidId(eventId) && isVerified()
         && isValidTempleEvent(incoming())
         && incoming().id == eventId
-        && (isAdmin() || hasTemplePerm(incoming().templeId, 'canManageEvents'));
+        && isAdmin();
       allow update: if isValidId(eventId) && isVerified()
         && isValidTempleEvent(incoming())
         && incoming().id == existing().id
         && incoming().templeId == existing().templeId
-        && (isAdmin() || hasTemplePerm(existing().templeId, 'canManageEvents'));
+        && isAdmin();
       allow delete: if isValidId(eventId) && isAdmin();
     }
 
     // Immutable Verifiable Donation Receipts (Direct lookup by unique receiptNumber)
     match /temple_receipts/{receiptNumber} {
       allow get: if isValidId(receiptNumber);
-      allow list: if isSignedIn() && (
-        isAdmin() || isSarpanch() || hasTemplePerm(resource.data.templeId, 'canViewFinance')
-      ) && request.query.limit <= 300;
+      allow list: if isSignedIn() && (isAdmin() || isSarpanch()) && request.query.limit <= 300;
       allow create: if isValidId(receiptNumber) && isVerified()
         && isValidTempleReceipt(incoming())
         && incoming().id == receiptNumber
-        && hasTemplePerm(incoming().templeId, 'canRecordDonations');
+        && isAdmin();
       allow update, delete: if false;
     }
 
-    // Immutable Temple Audit Logs (Committee, Sarpanch, or Admin only)
+    // Immutable Temple Audit Logs (Admin & Sarpanch only)
     match /temple_audit_logs/{logId} {
-      allow get: if isValidId(logId) && isSignedIn() && (
-        isAdmin() || isSarpanch() || hasTemplePerm(existing().templeId, 'canViewFinance')
-      );
-      allow list: if isSignedIn() && (
-        isAdmin() || isSarpanch() || hasTemplePerm(resource.data.templeId, 'canViewFinance')
-      ) && request.query.limit <= 300;
+      allow get: if isValidId(logId) && isSignedIn() && (isAdmin() || isSarpanch());
+      allow list: if isSignedIn() && (isAdmin() || isSarpanch()) && request.query.limit <= 300;
       allow create: if isValidId(logId) && isVerified()
         && isValidTempleAudit(incoming())
         && incoming().id == logId
         && incoming().actorUid == request.auth.uid
-        && (isAdmin() || isSarpanch() || isTempleCommitteeMember(incoming().templeId));
+        && (isAdmin() || isSarpanch());
       allow update, delete: if false;
     }
 
@@ -1163,13 +1100,11 @@ service cloud.firestore {
     match /temple_notifications/{notifId} {
       allow get: if isValidId(notifId) && (
         existing().confidential == false ||
-        isAdmin() || isSarpanch() ||
-        hasTemplePerm(existing().templeId, 'canViewFinance')
+        isAdmin() || isSarpanch()
       );
       allow list: if request.query.limit <= 100 && (
         resource.data.confidential == false ||
-        isAdmin() || isSarpanch() ||
-        hasTemplePerm(resource.data.templeId, 'canViewFinance')
+        isAdmin() || isSarpanch()
       );
       allow create: if isValidId(notifId) && isVerified()
         && incoming().id == notifId
@@ -1184,7 +1119,7 @@ service cloud.firestore {
         && incoming().titleEn is string && incoming().titleEn.size() <= 180
         && incoming().bodyTe is string && incoming().bodyTe.size() <= 600
         && incoming().bodyEn is string && incoming().bodyEn.size() <= 600
-        && (isAdmin() || isSarpanch() || isTempleCommitteeMember(incoming().templeId));
+        && (isAdmin() || isSarpanch());
       allow update, delete: if isValidId(notifId) && isAdmin();
     }
 
@@ -1198,22 +1133,13 @@ service cloud.firestore {
         && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 140
         && incoming().quantity is number && incoming().quantity >= 0
         && incoming().reorderLevel is number && incoming().reorderLevel >= 0
-        && (isAdmin() || hasTemplePerm(incoming().templeId, 'canManageMaintenance') || hasTemplePerm(incoming().templeId, 'canManageEvents'));
+        && isAdmin();
       allow delete: if isValidId(itemId) && isAdmin();
     }
 
-    // Temple Committee Meeting Records
+    // Deprecated Temple Committee Meeting Records (Closed)
     match /temple_meetings/{meetingId} {
-      allow get: if isValidId(meetingId);
-      allow list: if request.query.limit <= 100;
-      allow create: if isValidId(meetingId) && isVerified()
-        && isValidTempleId(incoming().templeId)
-        && incoming().id == meetingId
-        && incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 180
-        && incoming().decisions is string && incoming().decisions.size() >= 1 && incoming().decisions.size() <= 2000
-        && incoming().recordedByUid == request.auth.uid
-        && (isAdmin() || hasTemplePerm(incoming().templeId, 'canManageMaintenance') || hasTemplePerm(incoming().templeId, 'canManageEvents'));
-      allow update, delete: if isValidId(meetingId) && isAdmin();
+      allow read, write: if false;
     }
 
     // =========================================================================
@@ -1285,8 +1211,8 @@ service cloud.firestore {
     // Ward Voice Broadcasts & Deterministic Two-Way Acknowledgments
     // =========================================================================
     match /ward_broadcasts/{broadcastId} {
-      allow get: if isValidId(broadcastId) && isSignedIn() && (isOfficial() || userRole() == 'ward_member');
-      allow list: if isSignedIn() && (isOfficial() || userRole() == 'ward_member') && request.query.limit <= 100;
+      allow get: if isValidId(broadcastId) && isSignedIn() && (isAdmin() || isSarpanch() || (isActiveUser() && userRole() == 'ward_member'));
+      allow list: if isSignedIn() && (isAdmin() || isSarpanch() || (isActiveUser() && userRole() == 'ward_member')) && request.query.limit <= 100;
       allow create: if isValidId(broadcastId) && (isAdmin() || isSarpanch())
         && incoming().id == broadcastId
         && incoming().senderUid == request.auth.uid
@@ -1303,14 +1229,14 @@ service cloud.firestore {
     }
 
     match /ward_broadcast_acks/{ackId} {
-      allow get: if isValidId(ackId) && isSignedIn() && (isOfficial() || isWardMemberFor(existing().ward));
-      allow list: if isSignedIn() && (isOfficial() || (userRole() == 'ward_member' && resource.data.ward == userWard())) && request.query.limit <= 300;
+      allow get: if isValidId(ackId) && isSignedIn() && (isAdmin() || isSarpanch() || isWardMemberFor(existing().ward));
+      allow list: if isSignedIn() && (isAdmin() || isSarpanch() || (isActiveUser() && userRole() == 'ward_member' && resource.data.ward == userWard())) && request.query.limit <= 300;
       allow create: if isValidId(ackId) && isVerified()
         && incoming().id == ackId
         && incoming().broadcastId is string && incoming().broadcastId.size() >= 1 && incoming().broadcastId.size() <= 64
         && incoming().ward is int && incoming().ward >= 1 && incoming().ward <= 8
         && ackId == incoming().broadcastId + '_W' + string(incoming().ward)
-        && (isOfficial() || isWardMemberFor(incoming().ward))
+        && (isAdmin() || isSarpanch() || isWardMemberFor(incoming().ward))
         && incoming().acknowledgedByUid == request.auth.uid
         && incoming().acknowledgedByName is string && incoming().acknowledgedByName.size() >= 1 && incoming().acknowledgedByName.size() <= 120
         && (!('ackNote' in incoming()) || (incoming().ackNote is string && incoming().ackNote.size() <= 300))
@@ -1330,7 +1256,7 @@ service cloud.firestore {
       );
       allow list: if isSignedIn() && (
         isOfficial() ||
-        (userRole() == 'ward_member' && resource.data.ward == userWard()) ||
+        (isActiveUser() && userRole() == 'ward_member' && resource.data.ward == userWard()) ||
         resource.data.ownerUid == request.auth.uid
       ) && request.query.limit <= 250;
       allow create: if isValidId(certId) && isVerified()
@@ -1376,7 +1302,7 @@ service cloud.firestore {
       );
       allow list: if isSignedIn() && (
         isOfficial() ||
-        (userRole() == 'ward_member' && resource.data.ward == userWard()) ||
+        (isActiveUser() && userRole() == 'ward_member' && resource.data.ward == userWard()) ||
         ('ownerUid' in resource.data && resource.data.ownerUid == request.auth.uid)
       ) && request.query.limit <= 350;
       allow create: if isValidId(taxId) && isOfficial()

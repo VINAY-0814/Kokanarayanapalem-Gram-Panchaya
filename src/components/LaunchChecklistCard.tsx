@@ -10,11 +10,6 @@ import {
 import type { Lang, TabId } from '../types/portal';
 import { getCurrentIdToken } from '../lib/firebase';
 import type { SmartUserProfile } from '../lib/firestoreService';
-import {
-  subscribeOfficialUpiConfig,
-  subscribeTaxClaims,
-  subscribeTaxReceipts,
-} from '../lib/servicesStore';
 
 interface LaunchChecklistCardProps {
   lang: Lang;
@@ -44,9 +39,6 @@ export function LaunchChecklistCard({
   const isTe = lang === 'te';
   const [loading, setLoading] = useState(true);
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [upiReady, setUpiReady] = useState(false);
-  const [taxCount, setTaxCount] = useState(0);
-  const [pendingClaims, setPendingClaims] = useState(0);
   const [storageAck, setStorageAck] = useState<boolean>(() => {
     try {
       return localStorage.getItem(STORAGE_ACK_KEY) === '1';
@@ -77,18 +69,6 @@ export function LaunchChecklistCard({
 
   useEffect(() => {
     void loadHealth();
-    const unsubUpi = subscribeOfficialUpiConfig((cfg) => {
-      setUpiReady(Boolean(cfg.upiId && cfg.upiId.includes('@')));
-    });
-    const unsubTax = subscribeTaxReceipts(smartUser, (items) => setTaxCount(items.length));
-    const unsubClaims = subscribeTaxClaims(smartUser, (items) => {
-      setPendingClaims(items.filter((c) => c.status === 'Pending').length);
-    });
-    return () => {
-      unsubUpi();
-      unsubTax();
-      unsubClaims();
-    };
   }, [smartUser]);
 
   const toggleStorageAck = () => {
@@ -176,56 +156,6 @@ export function LaunchChecklistCard({
       actionLabelTe: 'డాష్‌బోర్డ్',
       actionLabelEn: 'Admin Console',
       onAction: () => onSwitchTab('dashboard'),
-    },
-    {
-      id: 'upi',
-      ok: upiReady,
-      optional: true,
-      titleTe: 'అధికారిక పంచాయతీ UPI QR',
-      titleEn: 'Official Panchayat UPI QR',
-      descTe: upiReady
-        ? 'అధికారిక UPI ID సెట్ చేయబడింది.'
-        : 'ఇంటి/నీటి పన్ను చెల్లింపు QR చూపించడానికి సేవలు → పన్ను రసీదులు లో అధికారిక UPI ID సెట్ చేయండి.',
-      descEn: upiReady
-        ? 'Official Panchayat UPI ID is configured.'
-        : 'Optional: set your verified Gram Panchayat bank UPI ID under Services → Tax Receipts.',
-      actionLabelTe: 'UPI సెట్ చేయండి',
-      actionLabelEn: 'Configure UPI',
-      onAction: () => onSwitchTab('services'),
-    },
-    {
-      id: 'taxes',
-      ok: taxCount > 0,
-      titleTe: 'ఇంటి & నీటి పన్ను రోల్ దిగుమతి',
-      titleEn: 'House & Water Tax Roll Imported',
-      descTe:
-        taxCount > 0
-          ? `ప్రస్తుతం ${taxCount} పన్ను రికార్డులు Firestore లో ఉన్నాయి.`
-          : 'అధికారుల డాష్‌బోర్డ్ → CSV దిగుమతి → House & Water Tax Roll ద్వారా బల్క్ దిగుమతి చేయండి.',
-      descEn:
-        taxCount > 0
-          ? `${taxCount} tax assessment record(s) are live in Firestore.`
-          : 'Upload your village tax sheet via Dashboard → Import CSV → House & Water Tax Roll.',
-      actionLabelTe: 'CSV దిగుమతి',
-      actionLabelEn: 'Import CSV',
-      onAction: () => onSwitchTab('dashboard'),
-    },
-    {
-      id: 'claims',
-      ok: pendingClaims === 0,
-      titleTe: 'పెండింగ్ ఇంటి ID క్లెయిమ్‌లు',
-      titleEn: 'Pending House ID Self-Claims',
-      descTe:
-        pendingClaims === 0
-          ? 'పెండింగ్‌లో ఉన్న క్లెయిమ్‌లు ఏవీ లేవు.'
-          : `${pendingClaims} పౌర ఇంటి ID క్లెయిమ్‌లు మీ ఆమోదం కోసం వేచి ఉన్నాయి.`,
-      descEn:
-        pendingClaims === 0
-          ? 'All citizen House ID link requests are cleared.'
-          : `${pendingClaims} citizen House ID claim(s) are awaiting review.`,
-      actionLabelTe: 'సమీక్షించండి',
-      actionLabelEn: 'Review',
-      onAction: () => onSwitchTab('services'),
     },
   ];
 

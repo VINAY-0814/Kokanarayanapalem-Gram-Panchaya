@@ -27,6 +27,7 @@ interface TempleReportsModalProps {
   expenses: TempleExpense[];
   maintenance: TempleMaintenanceRequest[];
   events: TempleEvent[];
+  canExportCsv?: boolean;
   onClose: () => void;
 }
 
@@ -39,6 +40,7 @@ export function TempleReportsModal({
   expenses,
   maintenance,
   events,
+  canExportCsv = false,
   onClose,
 }: TempleReportsModalProps) {
   const isTe = lang === 'te';
@@ -104,7 +106,11 @@ export function TempleReportsModal({
       open={open}
       onClose={onClose}
       title={isTe ? `${temple.nameTe} — నివేదికలు & ఎగుమతులు` : `${temple.name} — Reports & Exports`}
-      subtitle={isTe ? 'ప్రత్యేక ఆలయ ఖాతా నివేదికలు (CSV & PDF)' : 'Independent temple accounting reports (CSV & PDF)'}
+      subtitle={
+        canExportCsv
+          ? isTe ? 'ప్రత్యేక ఆలయ ఖాతా నివేదికలు (CSV & PDF)' : 'Independent temple accounting reports (CSV & PDF)'
+          : isTe ? 'ప్రత్యేక ఆలయ ఖాతా నివేదిక (PDF ప్రింట్)' : 'Independent temple accounting summary (PDF Print)'
+      }
       maxWidth="max-w-2xl"
     >
       <div className="space-y-5">
@@ -146,85 +152,89 @@ export function TempleReportsModal({
           </div>
         </div>
 
-        {/* Date / Month / Year Donation Reports */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <div className="bg-white border border-[#DFE3D5] rounded-lg p-3 space-y-2">
-            <div className="font-semibold text-[#162E21]">{isTe ? 'రోజువారీ విరాళాలు' : 'Daily Donations'}</div>
-            <input
-              type="date"
-              value={dateFilter}
-              onChange={(e) => setDateFilter(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-md border border-[#DFE3D5] bg-[#FAF9F3]"
-            />
-            <button
-              type="button"
-              onClick={() => exportTempleDonationsCSV(temple, donations, 'daily', dateFilter)}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-[#1B6B3A] text-white font-semibold cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>CSV</span>
-            </button>
-          </div>
-          <div className="bg-white border border-[#DFE3D5] rounded-lg p-3 space-y-2">
-            <div className="font-semibold text-[#162E21]">{isTe ? 'నెలవారీ విరాళాలు' : 'Monthly Donations'}</div>
-            <input
-              type="month"
-              value={monthFilter}
-              onChange={(e) => setMonthFilter(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-md border border-[#DFE3D5] bg-[#FAF9F3]"
-            />
-            <button
-              type="button"
-              onClick={() => exportTempleDonationsCSV(temple, donations, 'monthly', monthFilter)}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-[#1B6B3A] text-white font-semibold cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>CSV</span>
-            </button>
-          </div>
-          <div className="bg-white border border-[#DFE3D5] rounded-lg p-3 space-y-2">
-            <div className="font-semibold text-[#162E21]">{isTe ? 'వార్షిక విరాళాలు' : 'Annual Donations'}</div>
-            <input
-              type="text"
-              maxLength={4}
-              value={yearFilter}
-              onChange={(e) => setYearFilter(e.target.value.replace(/\D/g, '').slice(0, 4))}
-              className="w-full px-2.5 py-1.5 rounded-md border border-[#DFE3D5] bg-[#FAF9F3] tabular-nums"
-            />
-            <button
-              type="button"
-              onClick={() => exportTempleDonationsCSV(temple, donations, 'annual', yearFilter)}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-[#1B6B3A] text-white font-semibold cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>CSV</span>
-            </button>
-          </div>
-        </div>
+        {canExportCsv && (
+          <>
+            {/* Date / Month / Year Donation Reports */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="bg-white border border-[#DFE3D5] rounded-lg p-3 space-y-2">
+                <div className="font-semibold text-[#162E21]">{isTe ? 'రోజువారీ విరాళాలు' : 'Daily Donations'}</div>
+                <input
+                  type="date"
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-md border border-[#DFE3D5] bg-[#FAF9F3]"
+                />
+                <button
+                  type="button"
+                  onClick={() => exportTempleDonationsCSV(temple, donations, 'daily', dateFilter)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-[#1B6B3A] text-white font-semibold cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>CSV</span>
+                </button>
+              </div>
+              <div className="bg-white border border-[#DFE3D5] rounded-lg p-3 space-y-2">
+                <div className="font-semibold text-[#162E21]">{isTe ? 'నెలవారీ విరాళాలు' : 'Monthly Donations'}</div>
+                <input
+                  type="month"
+                  value={monthFilter}
+                  onChange={(e) => setMonthFilter(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-md border border-[#DFE3D5] bg-[#FAF9F3]"
+                />
+                <button
+                  type="button"
+                  onClick={() => exportTempleDonationsCSV(temple, donations, 'monthly', monthFilter)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-[#1B6B3A] text-white font-semibold cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>CSV</span>
+                </button>
+              </div>
+              <div className="bg-white border border-[#DFE3D5] rounded-lg p-3 space-y-2">
+                <div className="font-semibold text-[#162E21]">{isTe ? 'వార్షిక విరాళాలు' : 'Annual Donations'}</div>
+                <input
+                  type="text"
+                  maxLength={4}
+                  value={yearFilter}
+                  onChange={(e) => setYearFilter(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  className="w-full px-2.5 py-1.5 rounded-md border border-[#DFE3D5] bg-[#FAF9F3] tabular-nums"
+                />
+                <button
+                  type="button"
+                  onClick={() => exportTempleDonationsCSV(temple, donations, 'annual', yearFilter)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-[#1B6B3A] text-white font-semibold cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>CSV</span>
+                </button>
+              </div>
+            </div>
 
-        {/* Remaining Standard Reports */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-          {[
-            { label: isTe ? 'ఖర్చుల నివేదిక (CSV)' : 'Expense Report (CSV)', onClick: () => exportTempleExpensesCSV(temple, expenses) },
-            { label: isTe ? 'మరమ్మతుల నివేదిక (CSV)' : 'Maintenance Report (CSV)', onClick: () => exportTempleMaintenanceCSV(temple, maintenance) },
-            { label: isTe ? 'పండుగ ఖర్చుల నివేదిక (CSV)' : 'Festival Expenditure Report (CSV)', onClick: exportFestivalCSV },
-            { label: isTe ? 'నిధుల నిల్వ నివేదిక (CSV)' : 'Financial Balance Report (CSV)', onClick: exportBalanceCSV },
-            { label: isTe ? 'పూర్తి లావాదేవీ చరిత్ర (CSV)' : 'Complete Transaction History (CSV)', onClick: exportCompleteHistoryCSV },
-          ].map((btn) => (
-            <button
-              key={btn.label}
-              type="button"
-              onClick={btn.onClick}
-              className="inline-flex items-center justify-between gap-2 px-4 py-2.5 rounded-lg border border-[#DFE3D5] bg-white hover:border-[#1B6B3A] text-[#162E21] font-semibold cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-2">
-                <FileSpreadsheet className="w-4 h-4 text-[#1B6B3A]" />
-                <span>{btn.label}</span>
-              </span>
-              <Download className="w-3.5 h-3.5 text-[#5C7065]" />
-            </button>
-          ))}
-        </div>
+            {/* Remaining Standard Reports */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              {[
+                { label: isTe ? 'ఖర్చుల నివేదిక (CSV)' : 'Expense Report (CSV)', onClick: () => exportTempleExpensesCSV(temple, expenses) },
+                { label: isTe ? 'మరమ్మతుల నివేదిక (CSV)' : 'Maintenance Report (CSV)', onClick: () => exportTempleMaintenanceCSV(temple, maintenance) },
+                { label: isTe ? 'పండుగ ఖర్చుల నివేదిక (CSV)' : 'Festival Expenditure Report (CSV)', onClick: exportFestivalCSV },
+                { label: isTe ? 'నిధుల నిల్వ నివేదిక (CSV)' : 'Financial Balance Report (CSV)', onClick: exportBalanceCSV },
+                { label: isTe ? 'పూర్తి లావాదేవీ చరిత్ర (CSV)' : 'Complete Transaction History (CSV)', onClick: exportCompleteHistoryCSV },
+              ].map((btn) => (
+                <button
+                  key={btn.label}
+                  type="button"
+                  onClick={btn.onClick}
+                  className="inline-flex items-center justify-between gap-2 px-4 py-2.5 rounded-lg border border-[#DFE3D5] bg-white hover:border-[#1B6B3A] text-[#162E21] font-semibold cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <FileSpreadsheet className="w-4 h-4 text-[#1B6B3A]" />
+                    <span>{btn.label}</span>
+                  </span>
+                  <Download className="w-3.5 h-3.5 text-[#5C7065]" />
+                </button>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </Modal>
   );

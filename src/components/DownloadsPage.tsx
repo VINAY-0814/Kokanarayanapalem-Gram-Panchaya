@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Calendar, Download, FileJson, FileSpreadsheet, FileText, Lock, QrCode, ShieldCheck } from 'lucide-react';
-import type { FinancialsSummary, Lang, PortalData, SessionRole, TabId, TaxReceiptRecord } from '../types/portal';
+import type { FinancialsSummary, Lang, PortalData, SessionRole, TabId } from '../types/portal';
 import type { SmartComplaint, SmartUserProfile } from '../lib/firestoreService';
-import { subscribeTaxReceipts } from '../lib/servicesStore';
 import {
   downloadDisbursedCSV,
   downloadEligibilityCSV,
@@ -44,19 +43,10 @@ export function DownloadsPage({
   const [showPdfReport, setShowPdfReport] = useState(false);
   const [showMonthlyPdf, setShowMonthlyPdf] = useState(false);
   const [showPosters, setShowPosters] = useState(false);
-  const [taxReceipts, setTaxReceipts] = useState<TaxReceiptRecord[]>([]);
 
   const isAuthorizedOfficial =
     (sessionVerified && role.type === 'sarpanch') ||
-    Boolean(smartUser && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role));
-
-  useEffect(() => {
-    if (!isAuthorizedOfficial || !smartUser) {
-      setTaxReceipts([]);
-      return;
-    }
-    return subscribeTaxReceipts(smartUser, setTaxReceipts);
-  }, [isAuthorizedOfficial, smartUser]);
+    Boolean(smartUser && smartUser.isActive !== false && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role));
 
   if (!isAuthorizedOfficial) {
     return (
@@ -102,12 +92,12 @@ export function DownloadsPage({
             <Lock className="w-7 h-7" />
           </div>
           <h3 className="text-xl font-bold text-[#162E21]">
-            {isTe ? 'అధికారుల లాగిన్ మాత్రమే (CSV / JSON / పన్ను PDF)' : 'Official Sign-In Required (CSV / JSON / Tax Summary)'}
+            {isTe ? 'అధికారుల లాగిన్ మాత్రమే (CSV / JSON / నెలవారీ PDF)' : 'Official Sign-In Required (CSV / JSON / Monthly Summary)'}
           </h3>
           <p className="text-sm text-[#455B50] leading-relaxed max-w-xl mx-auto">
             {isTe
-              ? 'ప్రజల వ్యక్తిగత వివరాలు (ఫోన్ నంబర్లు, రేషన్ కార్డులు, ఆధార్ అంకెలు) మరియు పన్ను వసూళ్ల రికార్డులను రక్షించేందుకు అన్ని CSV/JSON బ్యాకప్‌లు మరియు నెలవారీ పన్ను PDF నివేదిక ధృవీకరించిన అధికారుల లాగిన్‌కు మాత్రమే పరిమితం చేయబడ్డాయి.'
-              : 'To protect citizen privacy and tax roll records, CSV/JSON backups and the Monthly Panchayat & Tax Collection PDF summary are restricted to verified Sarpanch, Secretary, or Admin accounts.'}
+              ? 'ప్రజల వ్యక్తిగత వివరాలు (ఫోన్ నంబర్లు, రేషన్ కార్డులు, ఆధార్ అంకెలు) రక్షించేందుకు అన్ని CSV/JSON బ్యాకప్‌లు మరియు నెలవారీ నివేదిక ధృవీకరించిన అధికారుల లాగిన్‌కు మాత్రమే పరిమితం చేయబడ్డాయి.'
+              : 'To protect citizen privacy, CSV/JSON backups and the Monthly Panchayat Financial PDF summary are restricted to verified Sarpanch, Secretary, or Admin accounts.'}
           </p>
           <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
             <button
@@ -244,7 +234,7 @@ export function DownloadsPage({
             className="px-3.5 py-2 rounded-lg bg-[#D97724] hover:bg-[#B85D12] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <Calendar className="w-3.5 h-3.5" />
-            <span>{isTe ? 'నెలవారీ పన్ను & నిధుల PDF' : 'Monthly & Tax PDF'}</span>
+            <span>{isTe ? 'నెలవారీ నిధుల PDF' : 'Monthly Funds PDF'}</span>
           </button>
           <button
             type="button"
@@ -346,7 +336,6 @@ export function DownloadsPage({
         onClose={() => setShowMonthlyPdf(false)}
         lang={lang}
         data={data}
-        taxReceipts={taxReceipts}
       />
       <WardQRPostersModal
         open={showPosters}

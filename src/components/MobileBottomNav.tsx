@@ -2,8 +2,8 @@ import { useState } from 'react';
 import {
   AlertCircle,
   Calendar,
+  Crown,
   Download,
-  FileText,
   Home,
   Landmark,
   LayoutGrid,
@@ -11,24 +11,44 @@ import {
   Map,
   Mic,
   Settings,
+  Shield,
   Sparkles,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
 import type { Lang, TabId } from '../types/portal';
+import type { SmartUserProfile } from '../lib/firestoreService';
+import { getVisibleMobileMoreItems } from '../lib/navigation';
 
 interface MobileBottomNavProps {
   lang: Lang;
   tab: TabId;
+  smartUser: SmartUserProfile | null;
   bigTileMode: boolean;
   onSwitchTab: (tab: TabId) => void;
   onOpenVoiceComplaint: () => void;
   onToggleBigTileMode: () => void;
 }
 
+const MOBILE_ICON_MAP: Partial<Record<TabId, typeof Wallet>> = {
+  scheme: Wallet,
+  community: Lightbulb,
+  temples: Landmark,
+  wards: Map,
+  meetings: Calendar,
+  dashboard: LayoutGrid,
+  downloads: Download,
+  settings: Settings,
+  ward: Users,
+  sarpanch: Crown,
+  admin: Shield,
+};
+
 export function MobileBottomNav({
   lang,
   tab,
+  smartUser,
   bigTileMode,
   onSwitchTab,
   onOpenVoiceComplaint,
@@ -36,6 +56,7 @@ export function MobileBottomNav({
 }: MobileBottomNavProps) {
   const isTe = lang === 'te';
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreItems = getVisibleMobileMoreItems(smartUser);
 
   const navigate = (next: TabId) => {
     setMoreOpen(false);
@@ -104,31 +125,26 @@ export function MobileBottomNav({
             </button>
 
             <div className="grid grid-cols-2 gap-2.5 text-xs">
-              {[
-                { id: 'scheme' as TabId, Icon: Wallet, te: '₹3,000 పథకం', en: '₹3,000 Scheme' },
-                { id: 'services' as TabId, Icon: FileText, te: 'సర్టిఫికెట్లు & పన్నులు', en: 'Certificates & Tax' },
-                { id: 'community' as TabId, Icon: Lightbulb, te: 'గ్రామ హబ్ & అత్యవసర', en: 'Community & SOS' },
-                { id: 'temples' as TabId, Icon: Landmark, te: 'దేవాలయాలు', en: 'Temples' },
-                { id: 'wards' as TabId, Icon: Map, te: '8 వార్డులు & పనులు', en: '8 Wards & Works' },
-                { id: 'meetings' as TabId, Icon: Calendar, te: 'గ్రామ సభలు', en: 'Gram Sabha' },
-                { id: 'dashboard' as TabId, Icon: LayoutGrid, te: 'డ్యాష్‌బోర్డ్', en: 'Dashboards' },
-                { id: 'downloads' as TabId, Icon: Download, te: 'PDF & CSV నివేదికలు', en: 'Reports & CSV' },
-                { id: 'settings' as TabId, Icon: Settings, te: 'సెట్టింగ్‌లు & భాష', en: 'Settings & Font' },
-              ].map(({ id, Icon, te, en }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => navigate(id)}
-                  className={`flex items-center gap-2.5 p-3.5 rounded-2xl border font-bold text-left cursor-pointer ${
-                    tab === id
-                      ? 'bg-[#1B6B3A] text-white border-[#1B6B3A]'
-                      : 'bg-white text-[#162E21] border-[#DFE3D5]'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{isTe ? te : en}</span>
-                </button>
-              ))}
+              {moreItems.map((item) => {
+                const Icon = MOBILE_ICON_MAP[item.id] || LayoutGrid;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigate(item.id)}
+                    className={`flex items-center gap-2.5 p-3.5 rounded-2xl border font-bold text-left cursor-pointer ${
+                      tab === item.id
+                        ? 'bg-[#1B6B3A] text-white border-[#1B6B3A]'
+                        : item.group === 'workspace'
+                          ? 'bg-[#FFF6EC] text-[#9A3412] border-[#F0CFA6]'
+                          : 'bg-white text-[#162E21] border-[#DFE3D5]'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{isTe ? item.labelTe : item.labelEn}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -189,7 +205,7 @@ export function MobileBottomNav({
             type="button"
             onClick={() => setMoreOpen((v) => !v)}
             className={navItemClass(
-              moreOpen || ['scheme', 'services', 'community', 'temples', 'wards', 'meetings', 'dashboard', 'downloads', 'settings'].includes(tab)
+              moreOpen || moreItems.some((item) => item.id === tab)
             )}
           >
             <LayoutGrid className="w-5 h-5" />

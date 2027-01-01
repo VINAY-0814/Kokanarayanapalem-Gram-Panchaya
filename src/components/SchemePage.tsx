@@ -78,7 +78,7 @@ export function SchemePage({
   const isTe = lang === 'te';
   const isAuthorizedOfficial =
     (sessionVerified && role.type === 'sarpanch') ||
-    Boolean(smartUser && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role));
+    Boolean(smartUser && smartUser.isActive !== false && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role));
   const isSarpanch = isAuthorizedOfficial;
 
   const [subTab, setSubTab] = useState<'eligibility' | 'disbursements' | 'applications'>('eligibility');
@@ -563,18 +563,20 @@ export function SchemePage({
             <FileText className="w-3.5 h-3.5" />
             <span>{isTe ? '₹3,000 దరఖాస్తు' : 'Apply Now'}</span>
           </button>
-          <button
-            type="button"
-            onClick={() =>
-              subTab === 'eligibility'
-                ? downloadEligibilityCSV(effectiveBeneficiaries, !isAuthorizedOfficial)
-                : downloadDisbursedCSV(data.disbursements, effectiveBeneficiaries, monthFilter)
-            }
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#DFE3D5] text-[#162E21] hover:border-[#1B6B3A] text-xs font-semibold cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{isTe ? 'CSV డౌన్‌లోడ్' : 'Export CSV'}</span>
-          </button>
+          {isAuthorizedOfficial && (
+            <button
+              type="button"
+              onClick={() =>
+                subTab === 'eligibility'
+                  ? downloadEligibilityCSV(effectiveBeneficiaries, false)
+                  : downloadDisbursedCSV(data.disbursements, effectiveBeneficiaries, monthFilter)
+              }
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#DFE3D5] text-[#162E21] hover:border-[#1B6B3A] text-xs font-semibold cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isTe ? 'CSV డౌన్‌లోడ్' : 'Export CSV'}</span>
+            </button>
+          )}
           {isSarpanch && (
             <>
               <button

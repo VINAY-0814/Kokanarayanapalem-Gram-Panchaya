@@ -36,12 +36,18 @@ import {
 } from './smartData';
 import { dispatchComplaintSmsEvent } from './smartApi';
 
+import {
+  ALLOWED_STATUS_TRANSITIONS,
+  isAccountActive,
+} from './rbac';
+
 export interface SmartUserProfile {
   uid: string;
   displayName: string;
   role: SmartUserRole;
   ward: number;
   preferredLang: Lang;
+  isActive?: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -197,68 +203,99 @@ function makeId(prefix: string): string {
 }
 
 export function isComplaintOverdue(c: SmartComplaint): boolean {
-  if (c.status === 'Resolved' || c.status === 'Rejected') return false;
+  if (c.status === 'Resolved' || c.status === 'Closed' || c.status === 'Rejected') return false;
   if (!c.createdAt || typeof c.createdAt.toMillis !== 'function') return false;
   const slaMs = (c.slaHours || 72) * 3600 * 1000;
   return Date.now() - c.createdAt.toMillis() > slaMs;
 }
+
+const inflightProfileEnsures = new Map<string, Promise<SmartUserProfile>>();
 
 export async function ensureUserProfile(
   fbUser: User,
   preferredLang: Lang,
   wardOverride?: number
 ): Promise<SmartUserProfile> {
-  const ref = doc(db, 'users', fbUser.uid);
-  try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      return snap.data() as SmartUserProfile;
-    }
+  const existingPromise = inflightProfileEnsures.get(fbUser.uid);
+  if (existingPromise) {
+    return existingPromise;
+  }
 
-    const isBootAdmin =
-      fbUser.emailVerified && fbUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
-    const initialRole: SmartUserRole = isBootAdmin ? 'admin' : 'citizen';
-
-    const phoneDigits = (fbUser.phoneNumber || '').replace(/\D/g, '');
-    const fallbackDisplay =
-      fbUser.displayName ||
-      fbUser.email?.split('@')[0] ||
-      (phoneDigits.length >= 4 ? `Citizen ${phoneDigits.slice(-4)}` : 'Citizen');
-
-    const profilePayload = {
-      uid: fbUser.uid,
-      displayName: fallbackDisplay.slice(0, 120),
-      role: initialRole,
-      ward: wardOverride ?? 0,
-      preferredLang,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    await setDoc(ref, profilePayload);
-
-    // Save private email / phone doc isolated in users_private with normalized lookup keys
+  const run = (async (): Promise<SmartUserProfile> => {
+    const ref = doc(db, 'users', fbUser.uid);
     try {
-      const normalizedEmail = fbUser.email ? fbUser.email.trim().toLowerCase().slice(0, 160) : '';
-      const last10Phone = phoneDigits.length >= 10 ? phoneDigits.slice(-10) : phoneDigits;
-      await setDoc(doc(db, 'users_private', fbUser.uid), {
-        uid: fbUser.uid,
-        ...(fbUser.email ? { email: fbUser.email.slice(0, 160), emailLower: normalizedEmail } : {}),
-        ...(fbUser.phoneNumber ? { phone: fbUser.phoneNumber.slice(0, 20), phoneDigits: last10Phone } : {}),
-        updatedAt: serverTimestamp(),
-      });
-    } catch {
-      // non-fatal
-    }
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        return snap.data() as SmartUserProfile;
+      }
 
-    return {
-      uid: fbUser.uid,
-      displayName: profilePayload.displayName,
-      role: initialRole,
-      ward: profilePayload.ward,
-      preferredLang,
-    };
-  } catch (err) {
-    throw handleFirestoreError(err, OperationType.WRITE, `users/${fbUser.uid}`);
+      const isBootAdmin =
+        fbUser.emailVerified && fbUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+      const initialRole: SmartUserRole = isBootAdmin ? 'admin' : 'citizen';
+
+      const phoneDigits = (fbUser.phoneNumber || '').replace(/\D/g, '');
+      const fallbackDisplay =
+        fbUser.displayName ||
+        fbUser.email?.split('@')[0] ||
+        (phoneDigits.length >= 4 ? `Citizen ${phoneDigits.slice(-4)}` : 'Citizen');
+
+      const profilePayload = {
+        uid: fbUser.uid,
+        displayName: fallbackDisplay.slice(0, 120),
+        role: initialRole,
+        ward: wardOverride ?? 0,
+        preferredLang,
+        isActive: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      try {
+        await setDoc(ref, profilePayload);
+      } catch (writeErr) {
+        // Another tab/listener may have just created users/{uid}; re-read before failing.
+        const retrySnap = await getDoc(ref).catch(() => null);
+        if (retrySnap && retrySnap.exists()) {
+          return retrySnap.data() as SmartUserProfile;
+        }
+        throw writeErr;
+      }
+
+      // Save private email / phone doc isolated in users_private with normalized lookup keys
+      try {
+        const normalizedEmail = fbUser.email ? fbUser.email.trim().toLowerCase().slice(0, 160) : '';
+        const last10Phone = phoneDigits.length >= 10 ? phoneDigits.slice(-10) : phoneDigits;
+        await setDoc(
+          doc(db, 'users_private', fbUser.uid),
+          {
+            uid: fbUser.uid,
+            ...(fbUser.email ? { email: fbUser.email.slice(0, 160), emailLower: normalizedEmail } : {}),
+            ...(fbUser.phoneNumber ? { phone: fbUser.phoneNumber.slice(0, 20), phoneDigits: last10Phone } : {}),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch {
+        // non-fatal
+      }
+
+      return {
+        uid: fbUser.uid,
+        displayName: profilePayload.displayName,
+        role: initialRole,
+        ward: profilePayload.ward,
+        preferredLang,
+        isActive: true,
+      };
+    } catch (err) {
+      throw handleFirestoreError(err, OperationType.WRITE, `users/${fbUser.uid}`);
+    }
+  })();
+
+  inflightProfileEnsures.set(fbUser.uid, run);
+  try {
+    return await run;
+  } finally {
+    inflightProfileEnsures.delete(fbUser.uid);
   }
 }
 
@@ -313,6 +350,93 @@ export async function adminUpdateUserRole(
     });
   } catch (err) {
     throw handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+  }
+}
+
+export async function adminSetUserActive(
+  targetUid: string,
+  isActive: boolean,
+  actorUid: string,
+  actorRole: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'users', targetUid), {
+      isActive,
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, 'auditLogs', makeId('AUD')), {
+      action: isActive ? 'ACTIVATE_USER' : 'DEACTIVATE_USER',
+      targetId: targetUid,
+      actorUid,
+      actorRole,
+      summary: isActive ? `Reactivated user account` : `Deactivated user account`,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+  }
+}
+
+export async function adminCreateOfficialProfile(params: {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: SmartUserRole;
+  ward: number;
+  preferredLang: Lang;
+  actorUid: string;
+  actorRole: string;
+}): Promise<SmartUserProfile> {
+  const cleanName = params.displayName.trim().slice(0, 120) || 'Official';
+  const cleanEmail = params.email.trim().toLowerCase().slice(0, 160);
+  const wardNum = params.role === 'ward_member' ? Math.max(1, Math.min(8, Math.round(params.ward))) : 0;
+
+  try {
+    await setDoc(doc(db, 'users', params.uid), {
+      uid: params.uid,
+      displayName: cleanName,
+      role: params.role,
+      ward: wardNum,
+      preferredLang: params.preferredLang,
+      isActive: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, 'users_private', params.uid), {
+      uid: params.uid,
+      email: cleanEmail,
+      emailLower: cleanEmail,
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, 'auditLogs', makeId('AUD')), {
+      action: 'CREATE_OFFICIAL_ACCOUNT',
+      targetId: params.uid,
+      actorUid: params.actorUid,
+      actorRole: params.actorRole,
+      summary: `Created ${params.role} account for ${cleanName}${wardNum ? ` (Ward ${wardNum})` : ''}`,
+      createdAt: serverTimestamp(),
+    });
+    return {
+      uid: params.uid,
+      displayName: cleanName,
+      role: params.role,
+      ward: wardNum,
+      preferredLang: params.preferredLang,
+      isActive: true,
+    };
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.CREATE, `users/${params.uid}`);
+  }
+}
+
+export async function adminGetUserEmail(targetUid: string): Promise<string | null> {
+  try {
+    const snap = await getDoc(doc(db, 'users_private', targetUid));
+    if (!snap.exists()) return null;
+    const data = snap.data() as { email?: string };
+    return data.email ? String(data.email).trim() : null;
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.GET, `users_private/${targetUid}`);
   }
 }
 
@@ -522,7 +646,17 @@ export async function updateComplaintStatus(params: {
   voiceNoteMediaId?: string;
 }): Promise<void> {
   const { complaint, actor, newStatus } = params;
+  if (!isAccountActive(actor)) {
+    throw new Error('This account has been deactivated.');
+  }
   const isOfficial = ['admin', 'sarpanch', 'secretary'].includes(actor.role);
+  const isSarpanchOrAdmin = actor.role === 'admin' || actor.role === 'sarpanch';
+  if (newStatus !== complaint.status) {
+    const allowed = ALLOWED_STATUS_TRANSITIONS[complaint.status] || [];
+    if (!allowed.includes(newStatus) && !isSarpanchOrAdmin) {
+      throw new Error(`Invalid status transition from "${complaint.status}" to "${newStatus}".`);
+    }
+  }
   const patch: Record<string, unknown> = {
     status: newStatus,
     updatedAt: serverTimestamp(),
@@ -549,23 +683,25 @@ export async function updateComplaintStatus(params: {
     createdAt: serverTimestamp(),
   });
 
-  // Notify citizen about status change
-  batch.set(doc(db, 'notifications', makeId('NTF')), {
-    recipientUid: complaint.reporterUid,
-    recipientRole: 'citizen',
-    recipientWard: complaint.ward,
-    complaintId: complaint.complaintId,
-    titleTe: `ఫిర్యాదు నవీకరణ: ${complaint.complaintId}`,
-    titleEn: `Complaint Update: ${complaint.complaintId}`,
-    bodyTe: `మీ ఫిర్యాదు స్థితి "${getStatusLabel(newStatus, 'te')}" గా మారింది.`,
-    bodyEn: `Your complaint status is now "${getStatusLabel(newStatus, 'en')}".`,
-    priority: complaint.priority,
-    read: false,
-    createdByUid: actor.uid,
-    createdAt: serverTimestamp(),
-  });
+  // Always notify the citizen (unless citizen is the actor)
+  if (actor.uid !== complaint.reporterUid) {
+    batch.set(doc(db, 'notifications', makeId('NTF')), {
+      recipientUid: complaint.reporterUid,
+      recipientRole: 'citizen',
+      recipientWard: complaint.ward,
+      complaintId: complaint.complaintId,
+      titleTe: `ఫిర్యాదు నవీకరణ: ${complaint.complaintId}`,
+      titleEn: `Complaint Update: ${complaint.complaintId}`,
+      bodyTe: `మీ ఫిర్యాదు స్థితి "${getStatusLabel(newStatus, 'te')}" గా మారింది.`,
+      bodyEn: `Your complaint status is now "${getStatusLabel(newStatus, 'en')}".`,
+      priority: complaint.priority,
+      read: false,
+      createdByUid: actor.uid,
+      createdAt: serverTimestamp(),
+    });
+  }
 
-  // Rule 1: Notify Sarpanch about important status changes, assignments & resolution
+  // Deduplicated routing: avoid echoing notifications back to the role performing the action
   const isImportantTransition =
     newStatus !== complaint.status || Boolean(params.assignedStaffName && params.assignedStaffName !== complaint.assignedStaffName);
 
@@ -573,36 +709,40 @@ export async function updateComplaintStatus(params: {
     const staffNoteEn = params.assignedStaffName ? ` (Staff: ${params.assignedStaffName})` : '';
     const staffNoteTe = params.assignedStaffName ? ` (సిబ్బంది: ${params.assignedStaffName})` : '';
 
-    batch.set(doc(db, 'notifications', makeId('NTF')), {
-      recipientUid: 'role_sarpanch',
-      recipientRole: 'sarpanch',
-      recipientWard: complaint.ward,
-      complaintId: complaint.complaintId,
-      titleTe: `ఫిర్యాదు స్థితి: ${getStatusLabel(newStatus, 'te')} - వార్డు ${complaint.ward}`,
-      titleEn: `Status ${newStatus} - Ward ${complaint.ward} (${complaint.complaintId})`,
-      bodyTe: `${complaint.complaintId} (${getCategoryLabel(complaint.category, 'te')}) స్థితి "${getStatusLabel(newStatus, 'te')}" గా నవీకరించబడింది${staffNoteTe}.`,
-      bodyEn: `${complaint.complaintId} (${getCategoryLabel(complaint.category, 'en')}) moved to "${newStatus}"${staffNoteEn}.`,
-      priority: complaint.priority,
-      read: false,
-      createdByUid: actor.uid,
-      createdAt: serverTimestamp(),
-    });
+    if (actor.role !== 'sarpanch') {
+      batch.set(doc(db, 'notifications', makeId('NTF')), {
+        recipientUid: 'role_sarpanch',
+        recipientRole: 'sarpanch',
+        recipientWard: complaint.ward,
+        complaintId: complaint.complaintId,
+        titleTe: `ఫిర్యాదు స్థితి: ${getStatusLabel(newStatus, 'te')} - వార్డు ${complaint.ward}`,
+        titleEn: `Status ${newStatus} - Ward ${complaint.ward} (${complaint.complaintId})`,
+        bodyTe: `${complaint.complaintId} (${getCategoryLabel(complaint.category, 'te')}) స్థితి "${getStatusLabel(newStatus, 'te')}" గా నవీకరించబడింది${staffNoteTe}.`,
+        bodyEn: `${complaint.complaintId} (${getCategoryLabel(complaint.category, 'en')}) moved to "${newStatus}"${staffNoteEn}.`,
+        priority: complaint.priority,
+        read: false,
+        createdByUid: actor.uid,
+        createdAt: serverTimestamp(),
+      });
+    }
 
-    // Rule 2: Notify ONLY the concerned Ward Member (strict ward match!)
-    batch.set(doc(db, 'notifications', makeId('NTF')), {
-      recipientUid: `ward_${complaint.ward}`,
-      recipientRole: 'ward_member',
-      recipientWard: complaint.ward,
-      complaintId: complaint.complaintId,
-      titleTe: `వార్డు ${complaint.ward} నవీకరణ: ${getStatusLabel(newStatus, 'te')}`,
-      titleEn: `Ward ${complaint.ward} Update: ${newStatus} (${complaint.complaintId})`,
-      bodyTe: `${complaint.complaintId} (${getCategoryLabel(complaint.category, 'te')}) స్థితి "${getStatusLabel(newStatus, 'te')}" గా మారింది${staffNoteTe}.`,
-      bodyEn: `${complaint.complaintId} (${getCategoryLabel(complaint.category, 'en')}) moved to "${newStatus}"${staffNoteEn}.`,
-      priority: complaint.priority,
-      read: false,
-      createdByUid: actor.uid,
-      createdAt: serverTimestamp(),
-    });
+    const isSameWardActor = actor.role === 'ward_member' && actor.ward === complaint.ward;
+    if (!isSameWardActor) {
+      batch.set(doc(db, 'notifications', makeId('NTF')), {
+        recipientUid: `ward_${complaint.ward}`,
+        recipientRole: 'ward_member',
+        recipientWard: complaint.ward,
+        complaintId: complaint.complaintId,
+        titleTe: `వార్డు ${complaint.ward} నవీకరణ: ${getStatusLabel(newStatus, 'te')}`,
+        titleEn: `Ward ${complaint.ward} Update: ${newStatus} (${complaint.complaintId})`,
+        bodyTe: `${complaint.complaintId} (${getCategoryLabel(complaint.category, 'te')}) స్థితి "${getStatusLabel(newStatus, 'te')}" గా మారింది${staffNoteTe}.`,
+        bodyEn: `${complaint.complaintId} (${getCategoryLabel(complaint.category, 'en')}) moved to "${newStatus}"${staffNoteEn}.`,
+        priority: complaint.priority,
+        read: false,
+        createdByUid: actor.uid,
+        createdAt: serverTimestamp(),
+      });
+    }
   }
 
   if (isOfficial || newStatus === 'Resolved' || newStatus === 'Rejected') {
@@ -652,50 +792,74 @@ export async function escalateComplaint(
   actor: SmartUserProfile,
   reason: string
 ): Promise<void> {
+  if (!isAccountActive(actor)) {
+    throw new Error('This account has been deactivated.');
+  }
   const batch = writeBatch(db);
   batch.update(doc(db, 'complaints', complaint.complaintId), {
+    status: 'Escalated',
     escalated: true,
     escalatedCount: (complaint.escalatedCount || 0) + 1,
     lastEscalatedMs: Date.now(),
     updatedAt: serverTimestamp(),
   });
   batch.set(doc(db, 'complaints', complaint.complaintId, 'history', makeId('HIS')), {
-    status: complaint.status,
+    status: 'Escalated',
     noteTe: `గడువు ముగిసిన ఫిర్యాదు ఉన్నతాధికారులకు పంపబడింది: ${reason}`,
-    noteEn: `Complaint escalated due to delay: ${reason}`,
+    noteEn: `Complaint escalated to Sarpanch: ${reason}`,
     actorUid: actor.uid,
     actorName: actor.displayName,
     actorRole: actor.role,
     createdAt: serverTimestamp(),
   });
-  batch.set(doc(db, 'notifications', makeId('NTF')), {
-    recipientUid: `ward_${complaint.ward}`,
-    recipientRole: 'ward_member',
-    recipientWard: complaint.ward,
-    complaintId: complaint.complaintId,
-    titleTe: `⚠ గడువు ముగిసిన ఫిర్యాదు రిమైండర్ (${complaint.complaintId})`,
-    titleEn: `⚠ Overdue Reminder (${complaint.complaintId})`,
-    bodyTe: `వార్డు ${complaint.ward} లోని ఈ ఫిర్యాదు తక్షణమే పరిష్కరించాలి.`,
-    bodyEn: `This complaint in Ward ${complaint.ward} requires urgent attention.`,
-    priority: 'High',
-    read: false,
-    createdByUid: actor.uid,
-    createdAt: serverTimestamp(),
-  });
-  batch.set(doc(db, 'notifications', makeId('NTF')), {
-    recipientUid: 'role_sarpanch',
-    recipientRole: 'sarpanch',
-    recipientWard: complaint.ward,
-    complaintId: complaint.complaintId,
-    titleTe: `⚠ ఎస్కలేషన్: వార్డు ${complaint.ward} (${complaint.complaintId})`,
-    titleEn: `⚠ Escalated: Ward ${complaint.ward} (${complaint.complaintId})`,
-    bodyTe: reason.slice(0, 500),
-    bodyEn: reason.slice(0, 500),
-    priority: 'High',
-    read: false,
-    createdByUid: actor.uid,
-    createdAt: serverTimestamp(),
-  });
+  if (!(actor.role === 'ward_member' && actor.ward === complaint.ward)) {
+    batch.set(doc(db, 'notifications', makeId('NTF')), {
+      recipientUid: `ward_${complaint.ward}`,
+      recipientRole: 'ward_member',
+      recipientWard: complaint.ward,
+      complaintId: complaint.complaintId,
+      titleTe: `⚠ గడువు ముగిసిన ఫిర్యాదు రిమైండర్ (${complaint.complaintId})`,
+      titleEn: `⚠ Overdue Reminder (${complaint.complaintId})`,
+      bodyTe: `వార్డు ${complaint.ward} లోని ఈ ఫిర్యాదు తక్షణమే పరిష్కరించాలి.`,
+      bodyEn: `This complaint in Ward ${complaint.ward} requires urgent attention.`,
+      priority: 'High',
+      read: false,
+      createdByUid: actor.uid,
+      createdAt: serverTimestamp(),
+    });
+  }
+  if (actor.role !== 'sarpanch') {
+    batch.set(doc(db, 'notifications', makeId('NTF')), {
+      recipientUid: 'role_sarpanch',
+      recipientRole: 'sarpanch',
+      recipientWard: complaint.ward,
+      complaintId: complaint.complaintId,
+      titleTe: `⚠ ఎస్కలేషన్: వార్డు ${complaint.ward} (${complaint.complaintId})`,
+      titleEn: `⚠ Escalated: Ward ${complaint.ward} (${complaint.complaintId})`,
+      bodyTe: reason.slice(0, 500),
+      bodyEn: reason.slice(0, 500),
+      priority: 'High',
+      read: false,
+      createdByUid: actor.uid,
+      createdAt: serverTimestamp(),
+    });
+  }
+  if (actor.uid !== complaint.reporterUid) {
+    batch.set(doc(db, 'notifications', makeId('NTF')), {
+      recipientUid: complaint.reporterUid,
+      recipientRole: 'citizen',
+      recipientWard: complaint.ward,
+      complaintId: complaint.complaintId,
+      titleTe: `మీ ఫిర్యాదు సర్పంచ్‌కు ఎస్కలేట్ చేయబడింది (${complaint.complaintId})`,
+      titleEn: `Your Complaint Was Escalated (${complaint.complaintId})`,
+      bodyTe: `తక్షణ పరిష్కారం కోసం ఈ ఫిర్యాదును ఉన్నతాధికారుల దృష్టికి తీసుకెళ్లాము.`,
+      bodyEn: `Your complaint has been escalated to the Sarpanch for urgent review.`,
+      priority: 'High',
+      read: false,
+      createdByUid: actor.uid,
+      createdAt: serverTimestamp(),
+    });
+  }
   try {
     await batch.commit();
   } catch (err) {
@@ -708,12 +872,153 @@ export async function escalateComplaint(
     ward: complaint.ward,
     category: complaint.category,
     priority: 'High',
-    status: complaint.status,
+    status: 'Escalated',
     location: `Ward ${complaint.ward}, Kokanarayanapalem`,
     summary: reason || complaint.descriptionEn || complaint.descriptionTe,
     summaryTe: complaint.descriptionTe,
     isUrgent: true,
   }).catch(() => undefined);
+}
+
+export async function reassignComplaintWard(params: {
+  complaint: SmartComplaint;
+  actor: SmartUserProfile;
+  newWard: number;
+  wardList: Ward[];
+  assignedStaffName?: string;
+  reason?: string;
+}): Promise<void> {
+  const { complaint, actor, newWard } = params;
+  if (!['admin', 'sarpanch'].includes(actor.role)) {
+    throw new Error('Only Sarpanch or Administrator can reassign a complaint ward.');
+  }
+  const officialMember = getOfficialWardMember(newWard);
+  const wardInfo = params.wardList.find((w) => w.id === newWard);
+  const memberEn = officialMember?.fullName || wardInfo?.member || `Ward ${newWard} Member`;
+  const memberTe = officialMember?.fullNameTe || wardInfo?.memberTe || `వార్డు ${newWard} సభ్యులు`;
+  const assignedWardMemberName = `${memberEn} (${memberTe})`.slice(0, 120);
+  const noteEn = `Reassigned from Ward ${complaint.ward} to Ward ${newWard} (${memberEn})${params.reason ? `: ${params.reason}` : '.'}`;
+  const noteTe = `వార్డు ${complaint.ward} నుండి వార్డు ${newWard} (${memberTe}) కు బదిలీ చేయబడింది${params.reason ? `: ${params.reason}` : '.'}`;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'complaints', complaint.complaintId), {
+    ward: newWard,
+    assignedWardMemberName,
+    ...(params.assignedStaffName !== undefined
+      ? { assignedStaffName: params.assignedStaffName.slice(0, 120) }
+      : {}),
+    status: complaint.status === 'Submitted' || complaint.status === 'Reopened' ? 'Assigned' : complaint.status,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'complaints', complaint.complaintId, 'history', makeId('HIS')), {
+    status: complaint.status === 'Submitted' || complaint.status === 'Reopened' ? 'Assigned' : complaint.status,
+    noteTe: noteTe.slice(0, 600),
+    noteEn: noteEn.slice(0, 600),
+    actorUid: actor.uid,
+    actorName: actor.displayName,
+    actorRole: actor.role,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'notifications', makeId('NTF')), {
+    recipientUid: `ward_${newWard}`,
+    recipientRole: 'ward_member',
+    recipientWard: newWard,
+    complaintId: complaint.complaintId,
+    titleTe: `వార్డు ${newWard} కు కేటాయించిన ఫిర్యాదు (${complaint.complaintId})`,
+    titleEn: `Complaint Assigned to Ward ${newWard} (${complaint.complaintId})`,
+    bodyTe: noteTe.slice(0, 500),
+    bodyEn: noteEn.slice(0, 500),
+    priority: complaint.priority,
+    read: false,
+    createdByUid: actor.uid,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'notifications', makeId('NTF')), {
+    recipientUid: complaint.reporterUid,
+    recipientRole: 'citizen',
+    recipientWard: newWard,
+    complaintId: complaint.complaintId,
+    titleTe: `మీ ఫిర్యాదు వార్డు ${newWard} కు బదిలీ అయింది`,
+    titleEn: `Your Complaint Was Reassigned to Ward ${newWard}`,
+    bodyTe: noteTe.slice(0, 500),
+    bodyEn: noteEn.slice(0, 500),
+    priority: complaint.priority,
+    read: false,
+    createdByUid: actor.uid,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'auditLogs', makeId('AUD')), {
+    action: 'REASSIGN_COMPLAINT_WARD',
+    targetId: complaint.complaintId,
+    actorUid: actor.uid,
+    actorRole: actor.role,
+    summary: `Reassigned ${complaint.complaintId} from Ward ${complaint.ward} to Ward ${newWard}`,
+    createdAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.UPDATE, `complaints/${complaint.complaintId}`);
+  }
+}
+
+export async function closeComplaintByCitizen(
+  complaint: SmartComplaint,
+  user: SmartUserProfile
+): Promise<void> {
+  if (complaint.reporterUid !== user.uid) {
+    throw new Error('Only the complaint submitter can confirm and close this complaint.');
+  }
+  if (complaint.status !== 'Resolved') {
+    throw new Error('Only resolved complaints can be closed by the citizen.');
+  }
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'complaints', complaint.complaintId), {
+    status: 'Closed',
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'complaints', complaint.complaintId, 'history', makeId('HIS')), {
+    status: 'Closed',
+    noteTe: 'సమస్య పరిష్కారమైందని పౌరుడు నిర్ధారించి ఫిర్యాదును మూసివేశారు.',
+    noteEn: 'Citizen confirmed resolution and closed the complaint.',
+    actorUid: user.uid,
+    actorName: user.displayName,
+    actorRole: user.role,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'notifications', makeId('NTF')), {
+    recipientUid: `ward_${complaint.ward}`,
+    recipientRole: 'ward_member',
+    recipientWard: complaint.ward,
+    complaintId: complaint.complaintId,
+    titleTe: `ఫిర్యాదు మూసివేయబడింది (${complaint.complaintId})`,
+    titleEn: `Complaint Closed by Citizen (${complaint.complaintId})`,
+    bodyTe: `వార్డు ${complaint.ward} లోని ${complaint.complaintId} పరిష్కారాన్ని పౌరుడు నిర్ధారించారు.`,
+    bodyEn: `Citizen confirmed the fix for ${complaint.complaintId} in Ward ${complaint.ward}.`,
+    priority: 'Low',
+    read: false,
+    createdByUid: user.uid,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'notifications', makeId('NTF')), {
+    recipientUid: 'role_sarpanch',
+    recipientRole: 'sarpanch',
+    recipientWard: complaint.ward,
+    complaintId: complaint.complaintId,
+    titleTe: `పౌరుడు నిర్ధారించిన పరిష్కారం (${complaint.complaintId})`,
+    titleEn: `Verified Closure - Ward ${complaint.ward} (${complaint.complaintId})`,
+    bodyTe: `వార్డు ${complaint.ward} లోని ${complaint.complaintId} ఫిర్యాదును పౌరుడు మూసివేశారు.`,
+    bodyEn: `Citizen confirmed and closed ${complaint.complaintId} in Ward ${complaint.ward}.`,
+    priority: 'Low',
+    read: false,
+    createdByUid: user.uid,
+    createdAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.UPDATE, `complaints/${complaint.complaintId}`);
+  }
 }
 
 export async function overrideComplaintPriority(params: {
@@ -858,16 +1163,44 @@ export async function submitCitizenFeedback(params: {
 
   if (params.reopenRequested && params.complaint.status === 'Resolved' && params.complaint.reporterUid === params.user.uid) {
     batch.update(doc(db, 'complaints', params.complaint.complaintId), {
-      status: 'Assigned',
+      status: 'Reopened',
       updatedAt: serverTimestamp(),
     });
     batch.set(doc(db, 'complaints', params.complaint.complaintId, 'history', makeId('HIS')), {
-      status: 'Assigned',
+      status: 'Reopened',
       noteTe: 'సమస్య పూర్తిగా పరిష్కారం కాలేదని పౌరుడు మళ్లీ తెరిచారు.',
       noteEn: 'Citizen reopened the complaint as issue was not fully resolved.',
       actorUid: params.user.uid,
       actorName: params.user.displayName,
       actorRole: params.user.role,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'notifications', makeId('NTF')), {
+      recipientUid: `ward_${params.complaint.ward}`,
+      recipientRole: 'ward_member',
+      recipientWard: params.complaint.ward,
+      complaintId: params.complaint.complaintId,
+      titleTe: `పునఃప్రారంభించిన ఫిర్యాదు (${params.complaint.complaintId})`,
+      titleEn: `Complaint Reopened - Ward ${params.complaint.ward} (${params.complaint.complaintId})`,
+      bodyTe: 'సమస్య పూర్తిగా పరిష్కారం కాలేదని పౌరుడు మళ్లీ తెరిచారు. దయచేసి పరిశీలించండి.',
+      bodyEn: 'Citizen reopened this resolved complaint because the issue persists.',
+      priority: 'High',
+      read: false,
+      createdByUid: params.user.uid,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'notifications', makeId('NTF')), {
+      recipientUid: 'role_sarpanch',
+      recipientRole: 'sarpanch',
+      recipientWard: params.complaint.ward,
+      complaintId: params.complaint.complaintId,
+      titleTe: `పునఃప్రారంభించిన ఫిర్యాదు - వార్డు ${params.complaint.ward}`,
+      titleEn: `Reopened Complaint - Ward ${params.complaint.ward} (${params.complaint.complaintId})`,
+      bodyTe: 'పరిష్కరించిన ఫిర్యాదును పౌరుడు మళ్లీ తెరిచారు.',
+      bodyEn: 'A resolved complaint was reopened by the citizen for further action.',
+      priority: 'High',
+      read: false,
+      createdByUid: params.user.uid,
       createdAt: serverTimestamp(),
     });
   }
@@ -963,6 +1296,20 @@ export async function markNotificationRead(id: string): Promise<void> {
     await updateDoc(doc(db, 'notifications', id), { read: true });
   } catch (err) {
     throw handleFirestoreError(err, OperationType.UPDATE, `notifications/${id}`);
+  }
+}
+
+export async function markAllNotificationsRead(ids: string[]): Promise<void> {
+  const uniqueIds = Array.from(new Set(ids)).slice(0, 50);
+  if (uniqueIds.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const id of uniqueIds) {
+      batch.update(doc(db, 'notifications', id), { read: true });
+    }
+    await batch.commit();
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.UPDATE, 'notifications/batch');
   }
 }
 
@@ -1162,6 +1509,7 @@ export function findPossibleDuplicates(
       c.ward === ward &&
       c.category === category &&
       c.status !== 'Resolved' &&
+      c.status !== 'Closed' &&
       c.status !== 'Rejected'
   );
 }

@@ -173,37 +173,39 @@ async function fetchUserRoleAndWardWithToken(
   idToken: string,
   email?: string,
   emailVerified = false
-): Promise<{ role: string; ward: number; displayName?: string }> {
+): Promise<{ role: string; ward: number; displayName?: string; isActive: boolean }> {
   if (
     emailVerified &&
     email &&
     email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
   ) {
-    return { role: 'admin', ward: 0, displayName: email.split('@')[0] };
+    return { role: 'admin', ward: 0, displayName: email.split('@')[0], isActive: true };
   }
   const projectId = fbPublicConfig.projectId;
   const dbId = fbPublicConfig.firestoreDatabaseId;
-  if (!projectId || !dbId) return { role: 'citizen', ward: 0 };
+  if (!projectId || !dbId) return { role: 'citizen', ward: 0, isActive: true };
   try {
     const r = await fetch(
       `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/users/${encodeURIComponent(uid)}`,
       { headers: { Authorization: `Bearer ${idToken}` } }
     );
-    if (!r.ok) return { role: 'citizen', ward: 0 };
+    if (!r.ok) return { role: 'citizen', ward: 0, isActive: true };
     const data = (await r.json()) as {
       fields?: {
         role?: { stringValue?: string };
         ward?: { integerValue?: string | number };
         displayName?: { stringValue?: string };
+        isActive?: { booleanValue?: boolean };
       };
     };
     return {
       role: data.fields?.role?.stringValue || 'citizen',
       ward: Number(data.fields?.ward?.integerValue || 0),
       displayName: data.fields?.displayName?.stringValue,
+      isActive: data.fields?.isActive?.booleanValue !== false,
     };
   } catch {
-    return { role: 'citizen', ward: 0 };
+    return { role: 'citizen', ward: 0, isActive: true };
   }
 }
 
@@ -214,7 +216,7 @@ async function fetchUserRoleWithToken(
   emailVerified = false
 ): Promise<string> {
   const info = await fetchUserRoleAndWardWithToken(uid, idToken, email, emailVerified);
-  return info.role;
+  return info.isActive ? info.role : 'deactivated';
 }
 
 async function verifyComplaintExistsInFirestore(
@@ -282,15 +284,35 @@ async function requireOfficialRole(req: AuthedRequest, res: Response, next: Next
     res.status(401).json({ error: 'Authentication required.' });
     return;
   }
-  const role = await fetchUserRoleWithToken(
+  const info = await fetchUserRoleAndWardWithToken(
     req.authUid,
     req.authToken,
     req.authEmail,
     Boolean(req.authEmailVerified)
   );
-  req.authRole = role;
-  if (!['admin', 'sarpanch', 'secretary'].includes(role)) {
+  if (!info.isActive) {
+    res.status(403).json({ error: 'This account has been deactivated by the administrator.' });
+    return;
+  }
+  req.authRole = info.role;
+  if (!['admin', 'sarpanch', 'secretary'].includes(info.role)) {
     res.status(403).json({ error: 'Authorized Gram Panchayat official access required.' });
+    return;
+  }
+  next();
+}
+
+function requireAdminRole(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (req.authRole !== 'admin') {
+    res.status(403).json({ error: 'Administrator access required.' });
+    return;
+  }
+  next();
+}
+
+function requireSarpanchOrAdminRole(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (req.authRole !== 'admin' && req.authRole !== 'sarpanch') {
+    res.status(403).json({ error: 'Sarpanch or Administrator access required.' });
     return;
   }
   next();
@@ -672,16 +694,16 @@ app.get('/api/system/health', async (req: Request, res: Response) => {
   const geminiConfigured = Boolean(getGeminiApiKey());
   const header = String(req.headers.authorization || '');
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  let isOfficialCaller = false;
+  let isAdminCaller = false;
   if (token) {
     const verified = await verifyFirebaseIdToken(token);
     if (verified && isVerifiedIdentity(verified)) {
       const role = await fetchUserRoleWithToken(verified.uid, token, verified.email, verified.emailVerified);
-      isOfficialCaller = ['admin', 'sarpanch', 'secretary'].includes(role);
+      isAdminCaller = role === 'admin';
     }
   }
 
-  if (!isOfficialCaller) {
+  if (!isAdminCaller) {
     res.json({
       ok: true,
       checkedAt: new Date().toISOString(),
@@ -1553,6 +1575,10 @@ app.post('/api/notifications/complaint-event', requireFirebaseAuth, dispatchLimi
       req.authEmail,
       Boolean(req.authEmailVerified)
     );
+    if (!caller.isActive) {
+      res.status(403).json({ error: 'This account has been deactivated.' });
+      return;
+    }
     const isCallerOfficial = ['admin', 'sarpanch', 'secretary'].includes(caller.role);
     const isCallerOwner = Boolean(stored.reporterUid && stored.reporterUid === req.authUid);
     const isCallerWardMember = caller.role === 'ward_member' && caller.ward === stored.ward;
@@ -1635,8 +1661,8 @@ app.post('/api/notifications/twilio-status', (req: Request, res: Response) => {
   res.status(200).send('OK');
 });
 
-// Admin: Get Official Contacts & Ward Mapping
-app.get('/api/admin/contacts', requireFirebaseAuth, requireOfficialRole, (_req: AuthedRequest, res: Response) => {
+// Admin / Sarpanch: Get Official Contacts & Ward Mapping
+app.get('/api/admin/contacts', requireFirebaseAuth, requireOfficialRole, requireSarpanchOrAdminRole, (_req: AuthedRequest, res: Response) => {
   res.json({
     contacts: getContacts(),
     twilioConfigured: isTwilioConfigured(),
@@ -1644,12 +1670,8 @@ app.get('/api/admin/contacts', requireFirebaseAuth, requireOfficialRole, (_req: 
   });
 });
 
-// Admin: Update Official Contacts & Ward Mapping (mirrors to Firestore official_contacts/directory)
-app.put('/api/admin/contacts', requireFirebaseAuth, requireOfficialRole, async (req: AuthedRequest, res: Response) => {
-  if (req.authRole !== 'admin' && req.authRole !== 'sarpanch') {
-    res.status(403).json({ error: 'Only Admin or Sarpanch can update official contact numbers.' });
-    return;
-  }
+// Admin / Sarpanch: Update Official Contacts & Ward Mapping (mirrors to Firestore official_contacts/directory)
+app.put('/api/admin/contacts', requireFirebaseAuth, requireOfficialRole, requireSarpanchOrAdminRole, async (req: AuthedRequest, res: Response) => {
   try {
     const updated = updateContacts(req.body || {}, req.authEmail || req.authUid || 'admin');
     const mirrored = await mirrorContactsToFirestore(req.authToken);
@@ -1666,7 +1688,7 @@ app.put('/api/admin/contacts', requireFirebaseAuth, requireOfficialRole, async (
 });
 
 // Admin: View Separate Sarpanch, Ward Member & Citizen Notification Logs
-app.get('/api/admin/notification-logs', requireFirebaseAuth, requireOfficialRole, (req: AuthedRequest, res: Response) => {
+app.get('/api/admin/notification-logs', requireFirebaseAuth, requireOfficialRole, requireAdminRole, (req: AuthedRequest, res: Response) => {
   const recipientType = (String(req.query.recipientType || 'all') as RecipientType | 'all');
   const status = (String(req.query.status || 'all') as DeliveryStatus | 'all');
   const ward = Number(req.query.ward || 0);
@@ -1683,7 +1705,7 @@ app.get('/api/admin/notification-logs', requireFirebaseAuth, requireOfficialRole
 });
 
 // Admin: Safely retry a failed or queued notification
-app.post('/api/admin/notification-logs/:logId/retry', requireFirebaseAuth, requireOfficialRole, async (req: AuthedRequest, res: Response) => {
+app.post('/api/admin/notification-logs/:logId/retry', requireFirebaseAuth, requireOfficialRole, requireAdminRole, async (req: AuthedRequest, res: Response) => {
   const logId = String(req.params.logId || '').trim();
   if (!/^(SRP|WRD|CTZ)-[A-Z0-9-]+$/.test(logId)) {
     res.status(400).json({ error: 'Invalid notification log ID.' });
@@ -1698,7 +1720,7 @@ app.post('/api/admin/notification-logs/:logId/retry', requireFirebaseAuth, requi
 });
 
 // Admin: Run Multi-Ward + Urgent + Deduplication Routing Verification
-app.post('/api/admin/notifications/run-test', requireFirebaseAuth, requireOfficialRole, async (_req: AuthedRequest, res: Response) => {
+app.post('/api/admin/notifications/run-test', requireFirebaseAuth, requireOfficialRole, requireAdminRole, async (_req: AuthedRequest, res: Response) => {
   try {
     const report = await runRoutingVerificationTest();
     res.json(report);
@@ -1708,13 +1730,13 @@ app.post('/api/admin/notifications/run-test', requireFirebaseAuth, requireOffici
 });
 
 // Admin: Clear dry-run verification logs
-app.delete('/api/admin/notifications/test-logs', requireFirebaseAuth, requireOfficialRole, (_req: AuthedRequest, res: Response) => {
+app.delete('/api/admin/notifications/test-logs', requireFirebaseAuth, requireOfficialRole, requireAdminRole, (_req: AuthedRequest, res: Response) => {
   const removed = clearTestLogs();
   res.json({ ok: true, removed });
 });
 
 // Sarpanch/Admin: Recent bulk SMS voice-alert broadcasts to ward members
-app.get('/api/admin/notifications/broadcasts', requireFirebaseAuth, requireOfficialRole, (req: AuthedRequest, res: Response) => {
+app.get('/api/admin/notifications/broadcasts', requireFirebaseAuth, requireOfficialRole, requireSarpanchOrAdminRole, (req: AuthedRequest, res: Response) => {
   const limit = Number(req.query.limit || 20);
   res.json({
     broadcasts: getRecentBroadcasts(limit),
@@ -1728,12 +1750,9 @@ app.post(
   '/api/admin/notifications/broadcast',
   requireFirebaseAuth,
   requireOfficialRole,
+  requireSarpanchOrAdminRole,
   dispatchLimiter,
   async (req: AuthedRequest, res: Response) => {
-    if (req.authRole !== 'admin' && req.authRole !== 'sarpanch') {
-      res.status(403).json({ error: 'Only Sarpanch or Admin can send bulk SMS broadcasts to ward members.' });
-      return;
-    }
     const body = (req.body || {}) as {
       wards?: unknown;
       title?: unknown;
@@ -1788,7 +1807,11 @@ app.post(
 // Ward Member / Official: View Sarpanch voice-alert broadcasts scoped to a ward
 app.get('/api/ward/broadcasts', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
   const caller = await fetchUserRoleAndWardWithToken(req.authUid!, req.authToken!, req.authEmail, Boolean(req.authEmailVerified));
-  const isOfficialCaller = ['admin', 'sarpanch', 'secretary'].includes(caller.role);
+  if (!caller.isActive) {
+    res.status(403).json({ error: 'This account has been deactivated.' });
+    return;
+  }
+  const isOfficialCaller = ['admin', 'sarpanch'].includes(caller.role);
   const isWardCaller = caller.role === 'ward_member' && caller.ward >= 1 && caller.ward <= 8;
 
   if (!isOfficialCaller && !isWardCaller) {
@@ -1822,6 +1845,10 @@ app.post('/api/ward/broadcasts/:broadcastId/ack', requireFirebaseAuth, dispatchL
   }
 
   const caller = await fetchUserRoleAndWardWithToken(req.authUid!, req.authToken!, req.authEmail, Boolean(req.authEmailVerified));
+  if (!caller.isActive) {
+    res.status(403).json({ error: 'This account has been deactivated.' });
+    return;
+  }
   const isOfficialCaller = ['admin', 'sarpanch'].includes(caller.role);
   const isWardCaller = caller.role === 'ward_member' && caller.ward >= 1 && caller.ward <= 8;
 

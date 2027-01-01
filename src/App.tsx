@@ -42,6 +42,7 @@ import {
 } from './lib/firebase';
 import {
   ensureUserProfile,
+  markAllNotificationsRead,
   markNotificationRead,
   runAutoSlaEscalation,
   submitRoutedComplaint,
@@ -55,6 +56,14 @@ import {
   type SmartPoll,
   type SmartUserProfile,
 } from './lib/firestoreService';
+import {
+  ALL_VALID_TABS,
+  evaluateRouteAccess,
+  getLoginTabForProtectedRoute,
+  getSafeWorkspaceRouteForUser,
+  isLoginRoute,
+} from './lib/navigation';
+import { isAccountActive } from './lib/rbac';
 import {
   deleteOfflineDraft,
   listOfflineDrafts,
@@ -99,6 +108,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { WardQRPostersModal } from './components/WardQRPostersModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { WhatsAppShareModal, type ShareCardData } from './components/WhatsAppShareModal';
+import { AccessDeniedView } from './components/AccessDeniedView';
 import { OFFICIAL_TEMPLES } from './data/officialTemples';
 import { subscribeTempleEvents, subscribeTemples } from './lib/templeStore';
 import type { TempleEvent, TempleId, TempleProfile } from './types/temple';
@@ -106,7 +116,6 @@ import type { TempleEvent, TempleId, TempleProfile } from './types/temple';
 // Code-split heavy route modules so mobile first paint stays fast on slow rural networks
 const FundsPage = lazy(() => import('./components/FundsPage').then((m) => ({ default: m.FundsPage })));
 const SchemePage = lazy(() => import('./components/SchemePage').then((m) => ({ default: m.SchemePage })));
-const ServicesReceiptsPage = lazy(() => import('./components/ServicesReceiptsPage').then((m) => ({ default: m.ServicesReceiptsPage })));
 const CommunityHubPage = lazy(() => import('./components/CommunityHubPage').then((m) => ({ default: m.CommunityHubPage })));
 const TemplesPage = lazy(() => import('./components/TemplesPage').then((m) => ({ default: m.TemplesPage })));
 const WardsPage = lazy(() => import('./components/WardsPage').then((m) => ({ default: m.WardsPage })));
@@ -120,23 +129,7 @@ const RoleDashboards = lazy(() => import('./components/RoleDashboards').then((m)
 const STORAGE_KEY = 'kokanarayanapalem_gp_portal_react_v1';
 const SESSION_KEY = 'kokanarayanapalem_gp_session_v1';
 
-const VALID_TABS: TabId[] = [
-  'home',
-  'funds',
-  'scheme',
-  'services',
-  'community',
-  'temples',
-  'wards',
-  'problems',
-  'dashboard',
-  'meetings',
-  'downloads',
-  'settings',
-  'login-public',
-  'login-ward',
-  'login-sarpanch',
-];
+const VALID_TABS: TabId[] = [...ALL_VALID_TABS];
 
 function cloneSeed(): PortalData {
   return JSON.parse(JSON.stringify(portalSeed.defaultData)) as PortalData;
@@ -231,6 +224,8 @@ export default function App() {
   const [shareCard, setShareCard] = useState<ShareCardData | null>(null);
 
   // Smart Gram Panchayat (Firebase + AI Voice) State
+  const [authReady, setAuthReady] = useState(false);
+  const [hasFirebaseUser, setHasFirebaseUser] = useState(false);
   const [smartUser, setSmartUser] = useState<SmartUserProfile | null>(null);
   const [smartComplaints, setSmartComplaints] = useState<SmartComplaint[]>([]);
   const [smartNotifications, setSmartNotifications] = useState<SmartNotification[]>([]);
@@ -260,6 +255,9 @@ export default function App() {
   const slaRanRef = useRef(false);
 
   const isTe = lang === 'te';
+  const canExportCsv =
+    (sessionVerified && role.type === 'sarpanch') ||
+    Boolean(smartUser && smartUser.isActive !== false && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role));
 
   const t = useCallback(
     (key: string): string => {
@@ -421,66 +419,90 @@ export default function App() {
     return subscribeSchemeApplications(smartUser, setSchemeApplications);
   }, [smartUser]);
 
-  // Firebase Auth listener (keeps legacy SessionRole in sync for existing pages)
+  const syncSessionFromProfile = useCallback(
+    (profile: SmartUserProfile, phoneNumber = '') => {
+      setSmartUser(profile);
+      setHasFirebaseUser(true);
+      if (!isAccountActive(profile)) {
+        setSessionVerified(false);
+        setRole({ type: 'public', ward: null, name: profile.displayName, phone: phoneNumber });
+        return;
+      }
+      if (profile.role === 'admin') {
+        setRole({ type: 'admin', ward: null, name: profile.displayName, phone: phoneNumber });
+        setSessionVerified(true);
+      } else if (profile.role === 'sarpanch') {
+        setRole({ type: 'sarpanch', ward: null, name: profile.displayName, phone: phoneNumber });
+        setSessionVerified(true);
+      } else if (profile.role === 'secretary') {
+        setRole({ type: 'secretary', ward: null, name: profile.displayName, phone: phoneNumber });
+        setSessionVerified(true);
+      } else if (profile.role === 'ward_member') {
+        setRole({
+          type: 'ward',
+          ward: profile.ward >= 1 ? profile.ward : null,
+          name: profile.displayName,
+          phone: phoneNumber,
+        });
+        setSessionVerified(true);
+      } else {
+        setRole({
+          type: 'public',
+          ward: profile.ward >= 1 ? profile.ward : null,
+          name: profile.displayName,
+          phone: phoneNumber,
+        });
+        setSessionVerified(true);
+      }
+    },
+    []
+  );
+
+  const langRef = useRef<Lang>(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
+
+  // Firebase Auth listener (single source of truth for identity, role & active status)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
+        setHasFirebaseUser(false);
         setSmartUser(null);
         setSessionVerified(false);
         setRole({ type: 'public', ward: null, name: '', phone: '' });
         setSmartNotifications([]);
+        setSchemeApplications([]);
         firstNotifBatchRef.current = true;
         seenNotifIdsRef.current.clear();
         slaRanRef.current = false;
+        setAuthReady(true);
         return;
       }
+      setHasFirebaseUser(true);
       const isFbVerified = fbUser.emailVerified || Boolean(fbUser.phoneNumber);
       if (!isFbVerified) {
-        // Leave profile unsynced until email verification completes (firestore.rules requires isVerified())
         setSmartUser(null);
         setSmartNotifications([]);
+        setSessionVerified(false);
+        setAuthReady(true);
         return;
       }
       try {
-        const profile = await ensureUserProfile(fbUser, lang);
-        setSmartUser(profile);
-        if (['admin', 'sarpanch', 'secretary'].includes(profile.role)) {
-          const syncedRole: SessionRole = {
-            type: 'sarpanch',
-            ward: null,
-            name: profile.displayName,
-            phone: fbUser.phoneNumber || '',
-          };
-          setRole(syncedRole);
-          setSessionVerified(true);
-        } else if (profile.role === 'ward_member' && profile.ward >= 1) {
-          const syncedRole: SessionRole = {
-            type: 'ward',
-            ward: profile.ward,
-            name: profile.displayName,
-            phone: fbUser.phoneNumber || '',
-          };
-          setRole(syncedRole);
-          setSessionVerified(true);
-        } else {
-          setRole({
-            type: 'public',
-            ward: profile.ward >= 1 ? profile.ward : null,
-            name: profile.displayName,
-            phone: fbUser.phoneNumber || '',
-          });
-          setSessionVerified(true);
-        }
+        const profile = await ensureUserProfile(fbUser, langRef.current);
+        syncSessionFromProfile(profile, fbUser.phoneNumber || '');
       } catch (err) {
         console.warn('Profile sync failed:', err);
+      } finally {
+        setAuthReady(true);
       }
     });
     return () => unsub();
-  }, [lang]);
+  }, [syncSessionFromProfile]);
 
   // Targeted real-time notifications listener
   useEffect(() => {
-    if (!smartUser) return;
+    if (!smartUser || !isAccountActive(smartUser)) return;
     const unsub = subscribeNotifications(smartUser, (items) => {
       setSmartNotifications(items);
       if (firstNotifBatchRef.current) {
@@ -500,36 +522,39 @@ export default function App() {
     return () => unsub();
   }, [smartUser, soundEnabled, isTe]);
 
-  const handleSignInGoogle = useCallback(async () => {
+  const handleSignInGoogle = useCallback(async (): Promise<SmartUserProfile | null> => {
     const fbUser = await signInWithGooglePopup();
     const profile = await ensureUserProfile(fbUser, lang);
-    setSmartUser(profile);
+    syncSessionFromProfile(profile, fbUser.phoneNumber || '');
     pushToast(
       isTe ? `స్వాగతం, ${profile.displayName}!` : `Welcome, ${profile.displayName}!`,
       'success'
     );
-  }, [isTe, lang, pushToast]);
+    return profile;
+  }, [isTe, lang, pushToast, syncSessionFromProfile]);
 
-  const handlePhoneSignedIn = useCallback(async () => {
-    if (!auth.currentUser) return;
+  const handlePhoneSignedIn = useCallback(async (): Promise<SmartUserProfile | null> => {
+    if (!auth.currentUser) return null;
     const profile = await ensureUserProfile(auth.currentUser, lang);
-    setSmartUser(profile);
+    syncSessionFromProfile(profile, auth.currentUser.phoneNumber || '');
     pushToast(
       isTe ? `ఫోన్ OTP ధృవీకరణ విజయవంతం! స్వాగతం, ${profile.displayName}` : `Phone OTP verified! Welcome, ${profile.displayName}`,
       'success'
     );
-  }, [isTe, lang, pushToast]);
+    return profile;
+  }, [isTe, lang, pushToast, syncSessionFromProfile]);
 
-  const handleEmailSignedIn = useCallback(async () => {
+  const handleEmailSignedIn = useCallback(async (): Promise<SmartUserProfile | null> => {
     const current = auth.currentUser;
-    if (!current || !current.emailVerified) return;
+    if (!current || !current.emailVerified) return null;
     const profile = await ensureUserProfile(current, lang);
-    setSmartUser(profile);
+    syncSessionFromProfile(profile, current.phoneNumber || '');
     pushToast(
       isTe ? `ఇమెయిల్ ధృవీకరణ విజయవంతం! స్వాగతం, ${profile.displayName}` : `Signed in! Welcome, ${profile.displayName}`,
       'success'
     );
-  }, [isTe, lang, pushToast]);
+    return profile;
+  }, [isTe, lang, pushToast, syncSessionFromProfile]);
 
   const refreshOfflineDrafts = useCallback(async () => {
     const list = await listOfflineDrafts();
@@ -742,8 +767,15 @@ export default function App() {
   );
 
   const handleLogout = async () => {
+    setHasFirebaseUser(false);
+    setSmartUser(null);
+    setSmartNotifications([]);
+    setSchemeApplications([]);
     setSessionVerified(false);
     setRole({ type: 'public', ward: null, name: '', phone: '' });
+    firstNotifBatchRef.current = true;
+    seenNotifIdsRef.current.clear();
+    slaRanRef.current = false;
     if (auth.currentUser) {
       await signOutFirebase().catch(() => undefined);
     }
@@ -1031,8 +1063,12 @@ export default function App() {
     setTextSize((prev) => (prev === 'sm' ? 'md' : prev === 'md' ? 'lg' : 'sm'));
   };
 
-  const isLoginTab =
-    tab === 'login-public' || tab === 'login-ward' || tab === 'login-sarpanch';
+  const isLoginTab = isLoginRoute(tab);
+  const routeAccess = useMemo(
+    () => evaluateRouteAccess(tab, smartUser, hasFirebaseUser),
+    [tab, smartUser, hasFirebaseUser]
+  );
+  const isProtectedWorkspace = tab === 'ward' || tab === 'sarpanch' || tab === 'admin';
 
   const readAloudPageText = useMemo(() => {
     if (isTe) {
@@ -1065,6 +1101,7 @@ export default function App() {
         tab={tab}
         sessionVerified={sessionVerified}
         role={role}
+        smartUser={smartUser}
         teFont={teFont}
         textSize={textSize}
         bigTileMode={bigTileMode}
@@ -1086,6 +1123,7 @@ export default function App() {
             soundEnabled={soundEnabled}
             onToggleSound={() => setSoundEnabled((s) => !s)}
             onMarkRead={(id) => markNotificationRead(id).catch(() => undefined)}
+            onMarkAllRead={(ids) => markAllNotificationsRead(ids).catch(() => undefined)}
             onOpenComplaint={(cid) => {
               setFocusComplaintId(cid);
               switchTab('problems');
@@ -1112,9 +1150,31 @@ export default function App() {
             </div>
           }
         >
-        {isLoginTab ? (
+        {isProtectedWorkspace && !authReady ? (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 space-y-4">
+            <div className="h-8 w-64 rounded-xl bg-[#E8ECE0] animate-pulse" />
+            <div className="h-48 rounded-2xl bg-[#EFF2E8] border border-[#DFE3D5] animate-pulse" />
+            <p className="text-center text-xs font-semibold text-[#667B70]">
+              {isTe ? 'మీ ఖాతా అనుమతులను ధృవీకరిస్తోంది...' : 'Verifying your account permissions…'}
+            </p>
+          </div>
+        ) : !routeAccess.allowed && isProtectedWorkspace ? (
+          <AccessDeniedView
+            lang={lang}
+            reason={routeAccess.reason || 'forbidden'}
+            attemptedTab={tab}
+            user={smartUser}
+            onGoHome={() => switchTab('home')}
+            onGoLogin={() => switchTab(getLoginTabForProtectedRoute(tab))}
+            onGoWorkspace={(() => {
+              const target = smartUser ? getSafeWorkspaceRouteForUser(smartUser) : null;
+              return target ? () => switchTab(target) : undefined;
+            })()}
+            onLogout={handleLogout}
+          />
+        ) : isLoginTab ? (
           <LoginView
-            mode={tab}
+            mode={tab as 'login-public' | 'login-ward' | 'login-sarpanch' | 'login-admin'}
             lang={lang}
             data={data}
             onSwitchMode={switchTab}
@@ -1136,6 +1196,7 @@ export default function App() {
             onZoomPhoto={(src, caption) => setZoomPhoto({ src, caption })}
             onShareFundsSummary={openFundsShareCard}
             onToast={pushToast}
+            canExportCsv={canExportCsv}
           />
         ) : tab === 'scheme' ? (
           <SchemePage
@@ -1150,16 +1211,6 @@ export default function App() {
             onAddPayment={handleAddPayment}
             onSubmitApplication={handleSubmitSchemeApplication}
             onReviewApplication={handleReviewSchemeApplication}
-            onToast={pushToast}
-          />
-        ) : tab === 'services' ? (
-          <ServicesReceiptsPage
-            lang={lang}
-            wards={data.wards}
-            role={role}
-            smartUser={smartUser}
-            sessionVerified={sessionVerified}
-            onSwitchTab={switchTab}
             onToast={pushToast}
           />
         ) : tab === 'community' ? (
@@ -1195,8 +1246,9 @@ export default function App() {
             onUpdateWork={handleUpdateWork}
             onZoomPhoto={(src, caption) => setZoomPhoto({ src, caption })}
             onToast={pushToast}
+            canExportCsv={canExportCsv}
           />
-        ) : tab === 'dashboard' ? (
+        ) : tab === 'dashboard' || tab === 'ward' || tab === 'sarpanch' || tab === 'admin' ? (
           <RoleDashboards
             lang={lang}
             wards={data.wards}
@@ -1204,7 +1256,13 @@ export default function App() {
             complaints={smartComplaints}
             beneficiaries={data.beneficiaries}
             existingLedgerIds={data.ledger.map((l) => l.id)}
+            financials={financials}
+            works={data.works}
+            meetingsCount={data.meetings.length}
+            schemeApplications={schemeApplications}
             user={smartUser}
+            viewMode={tab === 'dashboard' ? 'development' : tab}
+            onSwitchTab={switchTab}
             onSignInGoogle={handleSignInGoogle}
             onOpenVoiceComplaint={() => setVoiceModalOpen(true)}
             onMigrateSeedToFirestore={() => migratePortalSeedToFirestore(cloneSeed())}
@@ -1215,6 +1273,7 @@ export default function App() {
               return 0;
             }}
             onOpenQRPosters={() => setQrModalOpen(true)}
+            onRequestLogin={() => switchTab(getLoginTabForProtectedRoute(tab))}
             onToast={pushToast}
           />
         ) : tab === 'problems' ? (
@@ -1251,7 +1310,7 @@ export default function App() {
             smartUser={smartUser}
             smartAnnouncements={smartAnnouncements}
             smartPolls={smartPolls}
-            onSignInGoogle={handleSignInGoogle}
+            onSignInGoogle={() => handleSignInGoogle().then(() => undefined)}
           />
         ) : tab === 'downloads' ? (
           <DownloadsPage
@@ -1313,7 +1372,9 @@ export default function App() {
             }}
             onOpenReportProblem={handleOpenReportProblem}
             onOpenVoiceComplaint={() => setVoiceModalOpen(true)}
+            canExportCsv={canExportCsv}
             onDownloadLedgerCSV={() => {
+              if (!canExportCsv) return;
               downloadLedgerCSV(data);
               pushToast(isTe ? 'లెడ్జర్ CSV డౌన్‌లోడ్ అయింది' : 'Ledger CSV downloaded', 'success');
             }}
@@ -1338,7 +1399,9 @@ export default function App() {
         lang={lang}
         lastUpdated={data.meta.lastUpdated}
         onSwitchTab={switchTab}
+        canExportCsv={canExportCsv}
         onDownloadLedger={() => {
+          if (!canExportCsv) return;
           downloadLedgerCSV(data);
           pushToast(isTe ? 'లెడ్జర్ CSV డౌన్‌లోడ్ అయింది' : 'Ledger CSV downloaded', 'success');
         }}
@@ -1480,7 +1543,7 @@ export default function App() {
         wards={data.wards}
         user={smartUser}
         existingComplaints={smartComplaints}
-        onSignInGoogle={handleSignInGoogle}
+        onSignInGoogle={() => handleSignInGoogle().then(() => undefined)}
         onUserProfileUpdated={(patch) =>
           setSmartUser((prev) => (prev ? { ...prev, ...patch } : prev))
         }
@@ -1524,6 +1587,7 @@ export default function App() {
       <MobileBottomNav
         lang={lang}
         tab={tab}
+        smartUser={smartUser}
         bigTileMode={bigTileMode}
         onSwitchTab={switchTab}
         onOpenVoiceComplaint={() => setVoiceModalOpen(true)}

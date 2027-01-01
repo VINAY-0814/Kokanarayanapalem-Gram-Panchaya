@@ -1,4 +1,4 @@
-import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
+import { deleteApp, getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
   getAuth,
@@ -347,7 +347,7 @@ export async function signUpWithEmailPassword(
   email: string,
   password: string,
   displayName?: string
-): Promise<User> {
+): Promise<{ user: User; verificationSent: boolean }> {
   const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
   const trimmedName = (displayName || '').trim();
   if (trimmedName) {
@@ -357,8 +357,138 @@ export async function signUpWithEmailPassword(
       // non-fatal; fallback name will be used after email verification
     }
   }
-  await sendEmailVerification(cred.user);
-  return cred.user;
+  let verificationSent = false;
+  try {
+    await sendEmailVerification(cred.user);
+    verificationSent = true;
+  } catch {
+    verificationSent = false;
+  }
+  return { user: cred.user, verificationSent };
+}
+
+export function formatFirebaseGoogleAuthError(
+  err: unknown,
+  lang: 'te' | 'en'
+): FormattedPhoneAuthError {
+  const isTe = lang === 'te';
+  const rawCode =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const rawMsg = err instanceof Error ? err.message : String(err || '');
+  const code = rawCode.toLowerCase();
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (code.includes('popup-closed-by-user')) {
+    return {
+      code: rawCode,
+      isConfigIssue: false,
+      message: isTe
+        ? 'Google సైన్ ఇన్ విండో మూసివేయబడింది. దయచేసి మళ్లీ ప్రయత్నించండి.'
+        : 'Google sign-in popup was closed before completing. Please try again.',
+    };
+  }
+
+  if (code.includes('cancelled-popup-request')) {
+    return {
+      code: rawCode,
+      isConfigIssue: false,
+      message: isTe
+        ? 'ముందస్తు సైన్ ఇన్ అభ్యర్థన రద్దు చేయబడింది. దయచేసి మళ్లీ క్లిక్ చేయండి.'
+        : 'Sign-in popup request was cancelled. Please click Continue with Google once.',
+    };
+  }
+
+  if (code.includes('popup-blocked')) {
+    return {
+      code: rawCode,
+      isConfigIssue: false,
+      message: isTe
+        ? 'బ్రౌజర్ Google సైన్ ఇన్ పాప్-అప్‌ను బ్లాక్ చేసింది. దయచేసి ఈ సైట్‌కు పాప్-అప్‌లను అనుమతించి మళ్లీ ప్రయత్నించండి.'
+        : 'Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.',
+    };
+  }
+
+  if (code.includes('unauthorized-domain') || rawMsg.toLowerCase().includes('unauthorized domain')) {
+    return {
+      code: rawCode || 'auth/unauthorized-domain',
+      isConfigIssue: true,
+      message: isTe
+        ? `ఈ డొమైన్ (${host || 'current domain'}) Firebase Authorized domains లో అనుమతించబడలేదు. Firebase Console → Authentication → Settings → Authorized domains లో "${host || DEV_APP_DOMAIN}" ను చేర్చండి.`
+        : `Domain "${host || 'current host'}" is not authorized in Firebase Auth. Add "${host || DEV_APP_DOMAIN}" under Firebase Console → Authentication → Settings → Authorized domains.`,
+    };
+  }
+
+  if (code.includes('operation-not-allowed')) {
+    return {
+      code: rawCode,
+      isConfigIssue: true,
+      message: isTe
+        ? 'Firebase Console లో Google Sign-In ఆన్ చేయబడలేదు. Authentication → Sign-in method → Google ఎనేబుల్ చేసి సేవ్ చేయండి.'
+        : 'Google Sign-In provider is disabled in Firebase. Enable Authentication → Sign-in method → Google in Firebase Console and save.',
+    };
+  }
+
+  if (code.includes('account-exists-with-different-credential')) {
+    return {
+      code: rawCode,
+      isConfigIssue: false,
+      message: isTe
+        ? 'ఈ ఇమెయిల్‌తో ఇప్పటికే వేరే పద్ధతిలో ఖాతా ఉంది (ఉదా: ఇమెయిల్ & పాస్‌వర్డ్). దయచేసి ఆ పద్ధతితో సైన్ ఇన్ చేయండి.'
+        : 'An account already exists with this email using a different sign-in method (such as Email & Password). Please sign in using that method.',
+    };
+  }
+
+  if (code.includes('user-disabled')) {
+    return {
+      code: rawCode,
+      isConfigIssue: false,
+      message: isTe
+        ? 'ఈ ఖాతా తాత్కాలికంగా నిలిపివేయబడింది. దయచేసి అడ్మినిస్ట్రేటర్‌ను సంప్రదించండి.'
+        : 'This account has been disabled. Please contact the administrator.',
+    };
+  }
+
+  if (code.includes('too-many-requests')) {
+    return {
+      code: rawCode,
+      isConfigIssue: false,
+      message: isTe
+        ? 'చాలా ప్రయత్నాలు జరిగాయి. దయచేసి కొన్ని నిమిషాలు ఆగి మళ్లీ ప్రయత్నించండి.'
+        : 'Too many sign-in attempts. Please wait a few minutes and try again.',
+    };
+  }
+
+  if (code.includes('network-request-failed')) {
+    return {
+      code: rawCode,
+      isConfigIssue: false,
+      message: isTe
+        ? 'ఇంటర్నెట్ కనెక్షన్ అందుబాటులో లేదు. మీ నెట్‌వర్క్ తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.'
+        : 'Network error while contacting Google Sign-In. Please check your connection and try again.',
+    };
+  }
+
+  if (rawMsg.startsWith('{') && rawMsg.includes('operationType')) {
+    return {
+      code: 'firestore/profile-sync',
+      isConfigIssue: false,
+      message: isTe
+        ? 'ఖాతా ప్రొఫైల్ సేవ్ చేయడంలో తాత్కాలిక సమస్య వచ్చింది. దయచేసి మళ్లీ ప్రయత్నించండి.'
+        : 'Could not sync your citizen profile right now. Please try signing in again.',
+    };
+  }
+
+  return {
+    code: rawCode || 'auth/unknown',
+    isConfigIssue: false,
+    message: isTe
+      ? 'Google సైన్ ఇన్ పూర్తి కాలేదు. దయచేసి మళ్లీ ప్రయత్నించండి.'
+      : rawMsg
+        ? `Google sign-in failed: ${rawMsg}`
+        : 'Google sign-in could not be completed. Please try again.',
+  };
 }
 
 export async function signInWithEmailPassword(
@@ -367,6 +497,54 @@ export async function signInWithEmailPassword(
 ): Promise<User> {
   const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
   return cred.user;
+}
+
+/**
+ * Creates a real Firebase Email/Password account using a temporary secondary
+ * Firebase App instance so the currently signed-in Administrator stays logged in.
+ * Passwords are sent straight to Firebase Auth and are never persisted in Firestore.
+ */
+export async function createOfficialAuthAccount(params: {
+  email: string;
+  password: string;
+  displayName: string;
+  lang: 'te' | 'en';
+}): Promise<{ uid: string; email: string; verificationSent: boolean }> {
+  const cleanEmail = params.email.trim().toLowerCase();
+  const cleanName = params.displayName.trim().slice(0, 120);
+  const secondaryName = `gp-official-provision-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const secondaryApp = initializeApp(firebaseConfig, secondaryName);
+  const secondaryAuth = getAuth(secondaryApp);
+  try {
+    secondaryAuth.languageCode = params.lang === 'te' ? 'te' : 'en';
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, cleanEmail, params.password);
+    if (cleanName) {
+      try {
+        await updateProfile(cred.user, { displayName: cleanName });
+      } catch {
+        // non-fatal
+      }
+    }
+    let verificationSent = false;
+    try {
+      await sendEmailVerification(cred.user);
+      verificationSent = true;
+    } catch {
+      verificationSent = false;
+    }
+    return { uid: cred.user.uid, email: cleanEmail, verificationSent };
+  } finally {
+    try {
+      await signOut(secondaryAuth);
+    } catch {
+      // non-fatal
+    }
+    try {
+      await deleteApp(secondaryApp);
+    } catch {
+      // non-fatal
+    }
+  }
 }
 
 export async function resendVerificationEmail(): Promise<void> {

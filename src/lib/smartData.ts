@@ -3,12 +3,16 @@ import type { Lang } from '../types/portal';
 export type ComplaintPriority = 'Emergency' | 'High' | 'Medium' | 'Low';
 export type ComplaintStatus =
   | 'Submitted'
-  | 'Acknowledged'
   | 'Assigned'
-  | 'Work Started'
-  | 'Work In Progress'
+  | 'Acknowledged'
+  | 'In Progress'
+  | 'Escalated'
   | 'Resolved'
-  | 'Rejected';
+  | 'Closed'
+  | 'Reopened'
+  | 'Rejected'
+  | 'Work Started'
+  | 'Work In Progress';
 
 export interface CategoryMeta {
   key: string;
@@ -38,13 +42,20 @@ export const COMPLAINT_CATEGORIES: CategoryMeta[] = [
 
 export const COMPLAINT_STATUSES: Array<{ key: ComplaintStatus; labelEn: string; labelTe: string; color: string }> = [
   { key: 'Submitted', labelEn: 'Submitted', labelTe: 'నమోదైంది', color: '#64748B' },
-  { key: 'Acknowledged', labelEn: 'Acknowledged', labelTe: 'స్వీకరించబడింది', color: '#0284C7' },
   { key: 'Assigned', labelEn: 'Assigned', labelTe: 'కేటాయించబడింది', color: '#7C3AED' },
-  { key: 'Work Started', labelEn: 'Work Started', labelTe: 'పని ప్రారంభమైంది', color: '#D97724' },
-  { key: 'Work In Progress', labelEn: 'Work In Progress', labelTe: 'పని జరుగుతోంది', color: '#B45309' },
+  { key: 'Acknowledged', labelEn: 'Acknowledged', labelTe: 'స్వీకరించబడింది', color: '#0284C7' },
+  { key: 'In Progress', labelEn: 'In Progress', labelTe: 'పని జరుగుతోంది', color: '#D97724' },
+  { key: 'Escalated', labelEn: 'Escalated', labelTe: 'ఎస్కలేట్ చేయబడింది', color: '#DC2626' },
   { key: 'Resolved', labelEn: 'Resolved', labelTe: 'పరిష్కరించబడింది', color: '#1B6B3A' },
+  { key: 'Closed', labelEn: 'Closed', labelTe: 'ముగించబడింది', color: '#14532D' },
+  { key: 'Reopened', labelEn: 'Reopened', labelTe: 'మళ్లీ తెరవబడింది', color: '#9A3412' },
   { key: 'Rejected', labelEn: 'Rejected', labelTe: 'తిరస్కరించబడింది', color: '#B91C1C' },
 ];
+
+export const LEGACY_STATUS_LABELS: Record<string, { labelEn: string; labelTe: string }> = {
+  'Work Started': { labelEn: 'Work Started', labelTe: 'పని ప్రారంభమైంది' },
+  'Work In Progress': { labelEn: 'Work In Progress', labelTe: 'పని జరుగుతోంది' },
+};
 
 export const PRIORITY_META: Record<
   ComplaintPriority,
@@ -92,8 +103,10 @@ export function getCategoryLabel(category: string, lang: Lang): string {
 
 export function getStatusLabel(status: string, lang: Lang): string {
   const found = COMPLAINT_STATUSES.find((s) => s.key === status);
-  if (!found) return status;
-  return lang === 'te' ? found.labelTe : found.labelEn;
+  if (found) return lang === 'te' ? found.labelTe : found.labelEn;
+  const legacy = LEGACY_STATUS_LABELS[status];
+  if (legacy) return lang === 'te' ? legacy.labelTe : legacy.labelEn;
+  return status;
 }
 
 // Privacy-safe SVG village map zones for Wards 1..8 (0-100 coordinates)

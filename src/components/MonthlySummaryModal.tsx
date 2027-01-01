@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Calendar, FileText, Printer, X } from 'lucide-react';
-import type { Lang, PortalData, TaxReceiptRecord } from '../types/portal';
+import type { Lang, PortalData } from '../types/portal';
 import { fmtINR } from '../utils/portalHelpers';
 
 interface MonthlySummaryModalProps {
@@ -8,7 +8,6 @@ interface MonthlySummaryModalProps {
   onClose: () => void;
   lang: Lang;
   data: PortalData;
-  taxReceipts: TaxReceiptRecord[];
 }
 
 export function MonthlySummaryModal({
@@ -16,7 +15,6 @@ export function MonthlySummaryModal({
   onClose,
   lang,
   data,
-  taxReceipts,
 }: MonthlySummaryModalProps) {
   const isTe = lang === 'te';
   const defaultMonth = new Date().toISOString().slice(0, 7);
@@ -36,24 +34,10 @@ export function MonthlySummaryModal({
     );
     const welfareTotal = welfareInMonth.reduce((s, d) => s + Number(d.amount || 0), 0);
 
-    const paidTaxesInMonth = taxReceipts.filter(
-      (t) => t.status === 'Paid' && (t.paidDate || '').startsWith(month)
-    );
-    const paidTaxAmount = paidTaxesInMonth.reduce((s, t) => s + Number(t.amount || 0), 0);
-    const pendingTaxesAll = taxReceipts.filter((t) => t.status === 'Pending');
-    const pendingTaxAmount = pendingTaxesAll.reduce((s, t) => s + Number(t.amount || 0), 0);
-
     const byWardExpenses: Record<number, number> = {};
     for (const l of ledgerInMonth) {
       if (l.type === 'expense' && l.ward >= 1 && l.ward <= 8) {
         byWardExpenses[l.ward] = (byWardExpenses[l.ward] || 0) + Number(l.amount || 0);
-      }
-    }
-
-    const byWardTaxPaid: Record<number, number> = {};
-    for (const tx of paidTaxesInMonth) {
-      if (tx.ward >= 1 && tx.ward <= 8) {
-        byWardTaxPaid[tx.ward] = (byWardTaxPaid[tx.ward] || 0) + Number(tx.amount || 0);
       }
     }
 
@@ -64,14 +48,9 @@ export function MonthlySummaryModal({
       net: income - expenses,
       welfareCount: welfareInMonth.length,
       welfareTotal,
-      paidTaxCount: paidTaxesInMonth.length,
-      paidTaxAmount,
-      pendingTaxCount: pendingTaxesAll.length,
-      pendingTaxAmount,
       byWardExpenses,
-      byWardTaxPaid,
     };
-  }, [data.ledger, data.disbursements, taxReceipts, month]);
+  }, [data.ledger, data.disbursements, month]);
 
   if (!open) return null;
 
@@ -85,13 +64,13 @@ export function MonthlySummaryModal({
             <div>
               <h2 className="text-sm sm:text-base font-bold text-[#162E21]">
                 {isTe
-                  ? 'నెలవారీ పంచాయతీ & పన్ను వసూళ్ల PDF సారాంశం'
-                  : 'Monthly Panchayat & Tax Collection Summary (PDF)'}
+                  ? 'నెలవారీ పంచాయతీ ఆర్థిక PDF సారాంశం'
+                  : 'Monthly Panchayat Financial Summary (PDF)'}
               </h2>
               <p className="text-[11px] text-[#455B50]">
                 {isTe
-                  ? 'ఎంచుకున్న నెలలో వాస్తవ ఆదాయం, ఖర్చులు, ₹3,000 సంక్షేమం మరియు పన్ను వసూళ్లు మాత్రమే.'
-                  : 'Live totals pulled directly from ledger, disbursements, and Firestore tax receipts.'}
+                  ? 'ఎంచుకున్న నెలలో వాస్తవ ఆదాయం, ఖర్చులు మరియు ₹3,000 సంక్షేమం మాత్రమే.'
+                  : 'Live totals pulled directly from ledger and welfare disbursements.'}
               </p>
             </div>
           </div>
@@ -132,7 +111,7 @@ export function MonthlySummaryModal({
                 కొకనారాయణపాలెం గ్రామ పంచాయతీ · Kokanarayanapalem Gram Panchayat
               </p>
               <h3 className="text-xl font-extrabold mt-1">
-                నెలవారీ ఆర్థిక & పన్ను వసూళ్ల నివేదిక / Monthly Financial &amp; Tax Summary
+                నెలవారీ ఆర్థిక నివేదిక / Monthly Financial Summary
               </h3>
               <p className="text-xs text-[#455B50] mt-1">
                 {data.meta.sarpanch.nameTe} ({data.meta.sarpanch.name}) · గూడూరు మండలం, కృష్ణా జిల్లా
@@ -170,13 +149,12 @@ export function MonthlySummaryModal({
               </div>
             </div>
             <div className="rounded-xl border border-[#B9D6DC] bg-[#EBF4F6] p-3.5">
-              <div className="text-[#455B50] font-semibold">పన్ను వసూళ్లు / Tax Paid</div>
+              <div className="text-[#455B50] font-semibold">నికర ప్రవాహం / Net Flow</div>
               <div className="text-lg font-extrabold text-[#1F5660] tabular-nums mt-1">
-                {fmtINR(summary.paidTaxAmount)}
+                {fmtINR(summary.net)}
               </div>
               <div className="text-[10px] text-[#667B70]">
-                {summary.paidTaxCount} {isTe ? 'రసీదులు' : 'receipts'} ·{' '}
-                {isTe ? 'పెండింగ్:' : 'Pending:'} {fmtINR(summary.pendingTaxAmount)} ({summary.pendingTaxCount})
+                {summary.ledgerInMonth.length} {isTe ? 'లెడ్జర్ నమోదులు' : 'ledger entries'}
               </div>
             </div>
           </div>
@@ -184,7 +162,7 @@ export function MonthlySummaryModal({
           {/* Ward-wise Breakdown */}
           <div className="space-y-2">
             <h4 className="text-sm font-bold text-[#162E21]">
-              {isTe ? 'వార్డుల వారీ నెలవారీ ఖర్చు & పన్ను వసూళ్లు' : 'Ward-wise Monthly Spend & Tax Collection'}
+              {isTe ? 'వార్డుల వారీ నెలవారీ ఖర్చు' : 'Ward-wise Monthly Spend'}
             </h4>
             <table className="w-full text-left border-collapse text-xs border border-[#DFE3D5]">
               <thead>
@@ -192,7 +170,6 @@ export function MonthlySummaryModal({
                   <th className="py-2 px-3">వార్డు / Ward</th>
                   <th className="py-2 px-3">వార్డు సభ్యుడు / Member</th>
                   <th className="py-2 px-3 text-right">నెలవారీ ఖర్చు / Spend</th>
-                  <th className="py-2 px-3 text-right">పన్ను వసూలు / Tax Paid</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EBEEE4]">
@@ -200,11 +177,8 @@ export function MonthlySummaryModal({
                   <tr key={w.id}>
                     <td className="py-2 px-3 font-bold">W{w.id} · {w.te}</td>
                     <td className="py-2 px-3 text-[#455B50]">{w.memberTe || w.member}</td>
-                    <td className="py-2 px-3 text-right tabular-nums">
+                    <td className="py-2 px-3 text-right tabular-nums font-semibold">
                       {fmtINR(summary.byWardExpenses[w.id] || 0)}
-                    </td>
-                    <td className="py-2 px-3 text-right tabular-nums font-semibold text-[#1B6B3A]">
-                      {fmtINR(summary.byWardTaxPaid[w.id] || 0)}
                     </td>
                   </tr>
                 ))}

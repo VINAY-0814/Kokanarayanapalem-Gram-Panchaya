@@ -57,6 +57,9 @@ export function MeetingsPage({
 }: MeetingsPageProps) {
   const isTe = lang === 'te';
   const isSarpanch = sessionVerified && role.type === 'sarpanch';
+  const canExportCsv =
+    isSarpanch ||
+    Boolean(smartUser && smartUser.isActive !== false && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role));
   const isWardOrSarpanch = sessionVerified && (role.type === 'sarpanch' || role.type === 'ward');
 
   const [filter, setFilter] = useState<'all' | 'gram_sabha' | 'ward_meeting'>('all');
@@ -238,14 +241,16 @@ export function MeetingsPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => downloadMeetingsCSV(data.meetings)}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#DFE3D5] text-[#162E21] hover:border-[#1B6B3A] text-xs font-semibold cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{isTe ? 'CSV డౌన్‌లోడ్' : 'Export CSV'}</span>
-          </button>
+          {canExportCsv && (
+            <button
+              type="button"
+              onClick={() => downloadMeetingsCSV(data.meetings)}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#DFE3D5] text-[#162E21] hover:border-[#1B6B3A] text-xs font-semibold cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isTe ? 'CSV డౌన్‌లోడ్' : 'Export CSV'}</span>
+            </button>
+          )}
           {isSarpanch && (
             <button
               type="button"
@@ -346,17 +351,19 @@ export function MeetingsPage({
                     <span className="hidden sm:inline">{isTe ? 'షేర్' : 'Share'}</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    downloadSingleMeetingCSV(m);
-                    onToast(`${m.id} CSV downloaded`, 'success');
-                  }}
-                  className="p-2 rounded-lg border border-[#DFE3D5] bg-white hover:border-[#1B6B3A] text-[#455B50] cursor-pointer"
-                  title="Download Meeting CSV"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                </button>
+                {canExportCsv && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadSingleMeetingCSV(m);
+                      onToast(`${m.id} CSV downloaded`, 'success');
+                    }}
+                    className="p-2 rounded-lg border border-[#DFE3D5] bg-white hover:border-[#1B6B3A] text-[#455B50] cursor-pointer"
+                    title="Download Meeting CSV"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 

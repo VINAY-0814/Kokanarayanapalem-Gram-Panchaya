@@ -8,7 +8,6 @@ import {
   Eye,
   EyeOff,
   Info,
-  Landmark,
   Loader2,
   Lock,
   Mail,
@@ -28,6 +27,7 @@ import {
   clearPhoneRecaptcha,
   createPhoneRecaptcha,
   formatFirebaseEmailAuthError,
+  formatFirebaseGoogleAuthError,
   formatFirebasePhoneAuthError,
   getFirebaseConfigHealth,
   refreshAuthVerification,
@@ -39,6 +39,8 @@ import {
   signOutFirebase,
   signUpWithEmailPassword,
 } from '../lib/firebase';
+import type { SmartUserProfile } from '../lib/firestoreService';
+import { getDefaultRouteForRole, isAccountActive } from '../lib/rbac';
 
 const RECAPTCHA_CONTAINER_ID = 'recaptcha-container';
 
@@ -47,8 +49,7 @@ type LoginPortalRole =
   | 'ward_member'
   | 'sarpanch'
   | 'secretary'
-  | 'admin'
-  | 'temple_committee';
+  | 'admin';
 
 const COUNTRY_CODES = [
   { code: '+91', label: 'India (+91)' },
@@ -60,13 +61,13 @@ const COUNTRY_CODES = [
 ] as const;
 
 interface LoginViewProps {
-  mode: 'login-public' | 'login-ward' | 'login-sarpanch';
+  mode: 'login-public' | 'login-ward' | 'login-sarpanch' | 'login-admin';
   lang: Lang;
   data: PortalData;
   onSwitchMode: (tab: TabId) => void;
-  onSignInGoogle: () => Promise<void>;
-  onPhoneSignedIn: () => Promise<void>;
-  onEmailSignedIn: () => Promise<void>;
+  onSignInGoogle: () => Promise<SmartUserProfile | null>;
+  onPhoneSignedIn: () => Promise<SmartUserProfile | null>;
+  onEmailSignedIn: () => Promise<SmartUserProfile | null>;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
 
@@ -82,7 +83,33 @@ export function LoginView({
 }: LoginViewProps) {
   const isTe = lang === 'te';
   const [roleView, setRoleView] = useState<LoginPortalRole>(() =>
-    mode === 'login-sarpanch' ? 'sarpanch' : mode === 'login-ward' ? 'ward_member' : 'citizen'
+    mode === 'login-admin'
+      ? 'admin'
+      : mode === 'login-sarpanch'
+        ? 'sarpanch'
+        : mode === 'login-ward'
+          ? 'ward_member'
+          : 'citizen'
+  );
+  const redirectByVerifiedProfile = useCallback(
+    (profile: SmartUserProfile | null) => {
+      if (!profile) {
+        onSwitchMode('home');
+        return;
+      }
+      if (!isAccountActive(profile)) {
+        onToast(
+          isTe
+            ? 'ఈ ఖాతాను అడ్మినిస్ట్రేటర్ నిష్క్రియం చేశారు.'
+            : 'This account has been deactivated by the administrator.',
+          'error'
+        );
+        onSwitchMode(getDefaultRouteForRole(profile));
+        return;
+      }
+      onSwitchMode(getDefaultRouteForRole(profile));
+    },
+    [isTe, onSwitchMode, onToast]
   );
   const [authMethod, setAuthMethod] = useState<'phone' | 'email_password'>('phone');
 
@@ -119,9 +146,10 @@ export function LoginView({
   }, []);
 
   useEffect(() => {
-    if (mode === 'login-sarpanch') setRoleView('sarpanch');
+    if (mode === 'login-admin') setRoleView('admin');
+    else if (mode === 'login-sarpanch') setRoleView('sarpanch');
     else if (mode === 'login-ward') setRoleView('ward_member');
-    else if (roleView === 'sarpanch' || roleView === 'ward_member') setRoleView('citizen');
+    else if (roleView !== 'citizen') setRoleView('citizen');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
@@ -271,9 +299,9 @@ export function LoginView({
     setVerifying(true);
     try {
       await confirmation.confirm(otpInput.trim());
-      await onPhoneSignedIn();
+      const profile = await onPhoneSignedIn();
       resetRecaptcha();
-      onSwitchMode(roleView === 'temple_committee' ? 'temples' : roleView === 'citizen' ? 'home' : 'dashboard');
+      redirectByVerifiedProfile(profile);
     } catch (err: unknown) {
       const formatted = formatFirebasePhoneAuthError(err, lang);
       onToast(formatted.message, 'error');
@@ -316,14 +344,23 @@ export function LoginView({
     try {
       setFirebaseAuthLanguage(lang);
       if (emailMode === 'signup') {
-        const user = await signUpWithEmailPassword(trimmedEmail, password, displayName);
+        const { user, verificationSent } = await signUpWithEmailPassword(trimmedEmail, password, displayName);
         setPendingVerifyEmail(user.email || trimmedEmail);
-        onToast(
-          isTe
-            ? `ధృవీకరణ లింక్ ${trimmedEmail} కు పంపబడింది.`
-            : `Verification email sent to ${trimmedEmail}. Please check your inbox.`,
-          'success'
-        );
+        if (verificationSent) {
+          onToast(
+            isTe
+              ? `ధృవీకరణ లింక్ ${trimmedEmail} కు పంపబడింది.`
+              : `Verification email sent to ${trimmedEmail}. Please check your inbox.`,
+            'success'
+          );
+        } else {
+          onToast(
+            isTe
+              ? 'ఖాతా సృష్టించబడింది, కానీ ధృవీకరణ ఇమెయిల్ పంపడంలో ఆలస్యం అయింది. దయచేసి దిగువ "మళ్లీ పంపండి" నొక్కండి.'
+              : 'Account created, but sending the verification email failed. Please click "Resend" below.',
+            'info'
+          );
+        }
       } else {
         const user = await signInWithEmailPassword(trimmedEmail, password);
         if (!user.emailVerified) {
@@ -337,8 +374,8 @@ export function LoginView({
           return;
         }
         setPendingVerifyEmail(null);
-        await onEmailSignedIn();
-        onSwitchMode(roleView === 'temple_committee' ? 'temples' : roleView === 'citizen' ? 'home' : 'dashboard');
+        const profile = await onEmailSignedIn();
+        redirectByVerifiedProfile(profile);
       }
     } catch (err: unknown) {
       const formatted = formatFirebaseEmailAuthError(err, lang);
@@ -408,8 +445,8 @@ export function LoginView({
       const refreshed = await refreshAuthVerification();
       if (refreshed && refreshed.emailVerified) {
         setPendingVerifyEmail(null);
-        await onEmailSignedIn();
-        onSwitchMode(roleView === 'temple_committee' ? 'temples' : roleView === 'citizen' ? 'home' : 'dashboard');
+        const profile = await onEmailSignedIn();
+        redirectByVerifiedProfile(profile);
       } else {
         onToast(
           isTe
@@ -475,7 +512,7 @@ export function LoginView({
       labelEn: 'Secretary',
       titleTe: 'పంచాయతీ కార్యదర్శి లాగిన్',
       titleEn: 'Panchayat Secretary Login',
-      subTe: 'అడ్మిన్ ఆమోదించిన పంచాయతీ కార్యదర్శి ఖాతాకు మాత్రమే రికార్డులు, పన్ను రసీదులు & నివేదికల అనుమతి ఉంటుంది.',
+      subTe: 'అడ్మిన్ ఆమోదించిన పంచాయతీ కార్యదర్శి ఖాతాకు మాత్రమే రికార్డులు & నివేదికల అనుమతి ఉంటుంది.',
       subEn: 'Access is granted only to an Administrator-approved Panchayat Secretary account.',
       accent: '#223B38',
       icon: ClipboardCheck,
@@ -489,16 +526,6 @@ export function LoginView({
       subEn: 'Restricted strictly to authorized Administrator accounts verified by Firebase Auth and Firestore rules.',
       accent: '#A62B22',
       icon: Shield,
-    },
-    temple_committee: {
-      labelTe: 'ఆలయ కమిటీ',
-      labelEn: 'Temple Comm.',
-      titleTe: 'దేవాలయ కమిటీ లాగిన్',
-      titleEn: 'Temple Committee Login',
-      subTe: 'శివాలయం, రామాలయం లేదా ఆంజనేయ స్వామి ఆలయ కమిటీ సభ్యులకు అడ్మిన్ కేటాయించిన అనుమతులు మాత్రమే వర్తిస్తాయి.',
-      subEn: 'Restricted to explicitly verified and Admin-authorized temple committee members per temple.',
-      accent: '#8C3B2B',
-      icon: Landmark,
     },
   };
 
@@ -527,8 +554,8 @@ export function LoginView({
           <span>{isTe ? 'హోమ్ పేజీకి తిరిగి వెళ్లండి' : 'Back to Homepage'}</span>
         </button>
 
-        {/* 6 Separate Role Login Tabs (Display context only — never grants permissions) */}
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1 bg-white/95 border border-[#DFE3D5] rounded-xl shadow-xs">
+        {/* 5 Separate Role Login Tabs (Display context only — never grants permissions) */}
+        <div className="grid grid-cols-3 sm:grid-cols-5 gap-1 p-1 bg-white/95 border border-[#DFE3D5] rounded-xl shadow-xs">
           {(Object.keys(roleConfig) as LoginPortalRole[]).map((rk) => {
             const cfg = roleConfig[rk];
             const active = roleView === rk;
@@ -584,12 +611,12 @@ export function LoginView({
                 type="button"
                 onClick={async () => {
                   try {
-                    await onSignInGoogle();
-                    onSwitchMode(roleView === 'temple_committee' ? 'temples' : roleView === 'citizen' ? 'home' : 'dashboard');
+                    const profile = await onSignInGoogle();
+                    redirectByVerifiedProfile(profile);
                   } catch (e) {
-                    const formatted = formatFirebasePhoneAuthError(e, lang);
+                    const formatted = formatFirebaseGoogleAuthError(e, lang);
                     if (formatted.isConfigIssue) setSetupHint(formatted.message);
-                    else onToast(e instanceof Error ? e.message : 'Sign-in cancelled.', 'error');
+                    else onToast(formatted.message, 'error');
                   }
                 }}
                 className="w-full py-2.5 rounded-lg bg-[#1B6B3A] hover:bg-[#14532D] text-white text-xs sm:text-sm font-bold cursor-pointer transition"
@@ -676,6 +703,14 @@ export function LoginView({
                     </div>
 
                     <div id={RECAPTCHA_CONTAINER_ID} className="flex justify-center min-h-[12px]" />
+
+                    {sending && (
+                      <p className="text-[11px] font-semibold text-[#1B6B3A] text-center">
+                        {isTe
+                          ? 'పై "I\'m not a robot" బాక్స్ కనిపిస్తే టిక్ చేసి పూర్తి చేయండి.'
+                          : 'If the "I\'m not a robot" checkbox appears above, tick it to continue.'}
+                      </p>
+                    )}
 
                     <button
                       type="submit"

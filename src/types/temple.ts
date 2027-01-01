@@ -41,13 +41,6 @@ export type MaintenanceStatus =
   | 'Completed'
   | 'Rejected';
 
-export type CommitteeDesignation =
-  | 'Temple Committee President'
-  | 'Secretary'
-  | 'Treasurer'
-  | 'Committee Member'
-  | 'Authorized Temple Representative';
-
 export type TempleEventType =
   | 'Temple Festival'
   | 'Annual Celebration'
@@ -58,15 +51,6 @@ export type TempleEventType =
   | 'Community Religious Event';
 
 export type TempleEventStatus = 'Upcoming' | 'Ongoing' | 'Completed' | 'Cancelled';
-
-export interface TemplePermissions {
-  canViewFinance: boolean;
-  canRecordDonations: boolean;
-  canSubmitExpenses: boolean;
-  canApproveExpenses: boolean;
-  canManageMaintenance: boolean;
-  canManageEvents: boolean;
-}
 
 export interface TempleProfile {
   id: TempleId;
@@ -179,32 +163,6 @@ export interface TempleMaintenanceRequest {
   updatedAt?: string;
 }
 
-export interface TempleCommitteeMember {
-  id: string;
-  templeId: TempleId;
-  name: string;
-  nameTe?: string;
-  photoURL?: string;
-  designation: CommitteeDesignation;
-  responsibilities: string;
-  linkedUid?: string;
-  isActive: boolean;
-  publishPublic: boolean;
-  verified: boolean;
-  permissions: TemplePermissions;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-export interface TempleCommitteePrivate {
-  id: string;
-  templeId: TempleId;
-  verifiedPhone?: string;
-  verifiedEmail?: string;
-  notes?: string;
-  updatedAt?: string;
-}
-
 export interface TempleEvent {
   id: string;
   templeId: TempleId;
@@ -221,7 +179,7 @@ export interface TempleEvent {
   estimatedBudget: number;
   actualExpenditure: number;
   donationsCollected: number;
-  organizingCommittee: string;
+  organizingCommittee?: string;
   status: TempleEventStatus;
   notifyCitizens?: boolean;
   createdByUid?: string;
@@ -283,19 +241,6 @@ export interface TempleInventoryItem {
   updatedByUid: string;
   updatedByName: string;
   updatedAt?: string;
-}
-
-export interface TempleCommitteeMeeting {
-  id: string;
-  templeId: TempleId;
-  date: string;
-  title: string;
-  titleTe?: string;
-  attendees: string;
-  decisions: string;
-  recordedByUid: string;
-  recordedByName: string;
-  createdAt?: string;
 }
 
 export interface TemplePeriodSummary {

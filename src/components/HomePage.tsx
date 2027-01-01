@@ -54,6 +54,7 @@ interface HomePageProps {
   onOpenReportProblem: () => void;
   onOpenVoiceComplaint: () => void;
   onDownloadLedgerCSV: () => void;
+  canExportCsv?: boolean;
   onSubmitReview: (name: string, stars: number, text: string) => void;
   bigTileMode: boolean;
   onToggleBigTileMode: () => void;
@@ -79,6 +80,7 @@ export function HomePage({
   onOpenReportProblem,
   onOpenVoiceComplaint,
   onDownloadLedgerCSV,
+  canExportCsv = false,
   onSubmitReview,
   bigTileMode,
   onToggleBigTileMode,
@@ -250,13 +252,6 @@ export function HomePage({
                 className="text-[#162E21] hover:text-[#D97724] underline-offset-4 hover:underline transition cursor-pointer whitespace-nowrap"
               >
                 {isTe ? '₹3,000 పథకం' : '₹3,000 Scheme'}
-              </button>
-              <button
-                type="button"
-                onClick={() => onSwitchTab('services')}
-                className="text-[#162E21] hover:text-[#1B6B3A] underline-offset-4 hover:underline transition cursor-pointer whitespace-nowrap"
-              >
-                {isTe ? 'పత్రాలు & పన్నులు' : 'Certificates & Tax'}
               </button>
               <button
                 type="button"
@@ -669,15 +664,19 @@ export function HomePage({
               <span className="font-semibold text-[#B85D12]">
                 {t('statProblems')}: {openProblems}
               </span>
-              <span aria-hidden="true" className="text-[#BCC4B5]">·</span>
-              <button
-                type="button"
-                onClick={onDownloadLedgerCSV}
-                className="inline-flex items-center gap-1 font-semibold text-[#1B6B3A] hover:underline cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>{t('downloadAllCSV')}</span>
-              </button>
+              {canExportCsv && (
+                <>
+                  <span aria-hidden="true" className="text-[#BCC4B5]">·</span>
+                  <button
+                    type="button"
+                    onClick={onDownloadLedgerCSV}
+                    className="inline-flex items-center gap-1 font-semibold text-[#1B6B3A] hover:underline cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{t('downloadAllCSV')}</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

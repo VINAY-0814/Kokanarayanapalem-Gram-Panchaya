@@ -39,6 +39,7 @@ interface FundsPageProps {
   onZoomPhoto: (src: string, caption: string) => void;
   onShareFundsSummary?: () => void;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
+  canExportCsv?: boolean;
 }
 
 export function FundsPage({
@@ -53,6 +54,7 @@ export function FundsPage({
   onZoomPhoto,
   onShareFundsSummary,
   onToast,
+  canExportCsv = false,
 }: FundsPageProps) {
   const isTe = lang === 'te';
   const isSarpanch = sessionVerified && role.type === 'sarpanch';
@@ -242,14 +244,16 @@ export function FundsPage({
       {/* Action Bar */}
       <section className="no-print flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => downloadLedgerCSV(data)}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1B6B3A] hover:bg-[#14532D] text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{t('downloadAllCSV')}</span>
-          </button>
+          {canExportCsv && (
+            <button
+              type="button"
+              onClick={() => downloadLedgerCSV(data)}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1B6B3A] hover:bg-[#14532D] text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{t('downloadAllCSV')}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => window.print()}
@@ -510,17 +514,19 @@ export function FundsPage({
                         <Eye className="w-3.5 h-3.5" />
                         <span>{isTe ? 'వివరాలు' : 'Details'}</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          downloadSingleBillCSV(tx);
-                          onToast(`${tx.id} CSV downloaded`, 'success');
-                        }}
-                        title="Download Bill CSV"
-                        className="p-1.5 rounded-md border border-[#DFE3D5] bg-white hover:border-[#D97724] text-[#D97724] cursor-pointer"
-                      >
-                        <FileSpreadsheet className="w-3.5 h-3.5" />
-                      </button>
+                      {canExportCsv && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            downloadSingleBillCSV(tx);
+                            onToast(`${tx.id} CSV downloaded`, 'success');
+                          }}
+                          title="Download Bill CSV"
+                          className="p-1.5 rounded-md border border-[#DFE3D5] bg-white hover:border-[#D97724] text-[#D97724] cursor-pointer"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -639,19 +645,21 @@ export function FundsPage({
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-[#DFE3D5]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    downloadSingleBillCSV(selectedBill);
-                    onToast(`${selectedBill.id} CSV downloaded`, 'success');
-                  }}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1B6B3A] hover:bg-[#14532D] text-white text-xs font-semibold cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{isTe ? 'ఈ బిల్లు CSV డౌన్‌లోడ్' : 'Download Bill CSV'}</span>
-                </button>
-              </div>
+              {canExportCsv && (
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-[#DFE3D5]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadSingleBillCSV(selectedBill);
+                      onToast(`${selectedBill.id} CSV downloaded`, 'success');
+                    }}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1B6B3A] hover:bg-[#14532D] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{isTe ? 'ఈ బిల్లు CSV డౌన్‌లోడ్' : 'Download Bill CSV'}</span>
+                  </button>
+                </div>
+              )}
             </div>
           );
         })()}

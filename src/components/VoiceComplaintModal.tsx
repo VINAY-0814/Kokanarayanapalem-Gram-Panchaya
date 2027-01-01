@@ -41,6 +41,7 @@ import {
   type SmartUserProfile,
 } from '../lib/firestoreService';
 import { saveOfflineDraft } from '../lib/offlineQueue';
+import { formatFirebaseGoogleAuthError } from '../lib/firebase';
 
 interface VoiceComplaintModalProps {
   open: boolean;
@@ -579,7 +580,7 @@ export function VoiceComplaintModal({
                 try {
                   await onSignInGoogle();
                 } catch (e) {
-                  setErrorMsg(e instanceof Error ? e.message : 'Sign-in cancelled.');
+                  setErrorMsg(formatFirebaseGoogleAuthError(e, lang).message);
                 }
               }}
               className="px-3.5 py-2 rounded-lg bg-[#1B6B3A] hover:bg-[#14522C] text-white text-xs font-bold shrink-0 cursor-pointer"

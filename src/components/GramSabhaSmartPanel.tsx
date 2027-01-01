@@ -23,6 +23,7 @@ import {
 import { translateAnnouncementWithAi, uploadMediaFile } from '../lib/smartApi';
 import { readAloudText } from '../lib/smartData';
 import { AudioPlayer } from './AudioPlayer';
+import { formatFirebaseGoogleAuthError } from '../lib/firebase';
 
 interface GramSabhaSmartPanelProps {
   lang: Lang;
@@ -391,7 +392,13 @@ export function GramSabhaSmartPanel({
               </span>
               <button
                 type="button"
-                onClick={onSignInGoogle}
+                onClick={async () => {
+                  try {
+                    await onSignInGoogle();
+                  } catch (e) {
+                    onToast(formatFirebaseGoogleAuthError(e, lang).message, 'error');
+                  }
+                }}
                 className="px-3 py-1.5 rounded-lg bg-[#1B6B3A] text-white font-bold cursor-pointer shrink-0"
               >
                 {isTe ? 'సైన్ ఇన్' : 'Sign In'}

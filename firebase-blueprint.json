@@ -10,6 +10,7 @@
         "role": { "type": "string", "enum": ["citizen", "ward_member", "sarpanch", "secretary", "admin"] },
         "ward": { "type": "integer", "description": "0 for village-wide roles, 1-8 for ward residents/members" },
         "preferredLang": { "type": "string", "enum": ["te", "en"] },
+        "isActive": { "type": "boolean", "description": "Account status flag controlled strictly by Administrators" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -59,7 +60,7 @@
         "priority": { "type": "string", "enum": ["Emergency", "High", "Medium", "Low"] },
         "status": {
           "type": "string",
-          "enum": ["Submitted", "Acknowledged", "Assigned", "Work Started", "Work In Progress", "Resolved", "Rejected"]
+          "enum": ["Submitted", "Assigned", "Acknowledged", "In Progress", "Escalated", "Resolved", "Closed", "Reopened", "Rejected", "Work Started", "Work In Progress"]
         },
         "originalLang": { "type": "string", "enum": ["te", "en"] },
         "descriptionTe": { "type": "string", "maxLength": 2000 },
@@ -415,20 +416,6 @@
       },
       "required": ["id", "templeId", "title", "priority", "status", "submittedByUid"]
     },
-    "TempleCommittee": {
-      "title": "TempleCommittee",
-      "description": "Verified temple committee members and granular per-temple permissions (no private contacts).",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 80 },
-        "templeId": { "type": "string", "enum": ["shivalayam", "ramalayam", "anjaneya"] },
-        "name": { "type": "string", "maxLength": 120 },
-        "designation": { "type": "string", "maxLength": 80 },
-        "isActive": { "type": "boolean" },
-        "publishPublic": { "type": "boolean" }
-      },
-      "required": ["id", "templeId", "name", "designation", "isActive", "publishPublic"]
-    },
     "TempleEvent": {
       "title": "TempleEvent",
       "description": "Bilingual festival, pooja, and Annadanam calendar entries per temple.",
@@ -484,20 +471,6 @@
         "reorderLevel": { "type": "number" }
       },
       "required": ["id", "templeId", "name", "quantity", "unit", "reorderLevel"]
-    },
-    "TempleCommitteeMeeting": {
-      "title": "TempleCommitteeMeeting",
-      "description": "Temple management committee meeting notes and decisions.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 80 },
-        "templeId": { "type": "string", "enum": ["shivalayam", "ramalayam", "anjaneya"] },
-        "date": { "type": "string", "maxLength": 20 },
-        "title": { "type": "string", "maxLength": 180 },
-        "decisions": { "type": "string", "maxLength": 2000 },
-        "recordedByUid": { "type": "string", "maxLength": 128 }
-      },
-      "required": ["id", "templeId", "date", "title", "decisions", "recordedByUid"]
     },
     "VillageSuggestion": {
       "title": "VillageSuggestion",
@@ -759,14 +732,6 @@
       "schema": { "$ref": "#/entities/TempleMaintenance" },
       "description": "Per-temple maintenance requests and completion history"
     },
-    "/temple_committee/{memberId}": {
-      "schema": { "$ref": "#/entities/TempleCommittee" },
-      "description": "Verified temple committee roster and granular permissions"
-    },
-    "/temple_committee_private/{memberId}": {
-      "schema": { "$ref": "#/entities/TempleCommitteePrivate" },
-      "description": "Isolated verified contact details for temple committee members"
-    },
     "/temple_events/{eventId}": {
       "schema": { "$ref": "#/entities/TempleEvent" },
       "description": "Bilingual festival and religious event calendar per temple"
@@ -781,15 +746,11 @@
     },
     "/temple_notifications/{notifId}": {
       "schema": { "type": "object" },
-      "description": "Firestore-backed temple event and finance notifications (confidential items restricted to Admin, Sarpanch, and finance-permitted committee members)"
+      "description": "Firestore-backed temple event and finance notifications (confidential items restricted to Admin and Sarpanch)"
     },
     "/temple_inventory/{itemId}": {
       "schema": { "$ref": "#/entities/TempleInventoryItem" },
       "description": "Per-temple inventory stock register"
-    },
-    "/temple_meetings/{meetingId}": {
-      "schema": { "$ref": "#/entities/TempleCommitteeMeeting" },
-      "description": "Per-temple committee meeting records"
     },
     "/suggestions/{suggestionId}": {
       "schema": { "$ref": "#/entities/VillageSuggestion" },

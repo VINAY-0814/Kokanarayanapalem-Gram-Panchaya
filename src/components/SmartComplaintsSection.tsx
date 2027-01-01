@@ -1,11 +1,13 @@
 import { useRef, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   Clock,
   Frown,
   MapPin,
   Meh,
   Mic,
+  RotateCcw,
   Search,
   Smile,
   Star,
@@ -13,6 +15,8 @@ import {
 } from 'lucide-react';
 import type { Lang } from '../types/portal';
 import {
+  closeComplaintByCitizen,
+  escalateComplaint,
   getComplaintHistory,
   getPublicReporterLabel,
   isComplaintOverdue,
@@ -33,7 +37,6 @@ import {
 import { getOfficialWardMember } from '../data/officialRepresentatives';
 import { uploadMediaFile } from '../lib/smartApi';
 import { AudioPlayer } from './AudioPlayer';
-import { PublicComplaintMap } from './PublicComplaintMap';
 import { RepresentativeAvatar } from './RepresentativeAvatar';
 import { Modal } from './Modal';
 
@@ -63,11 +66,13 @@ export function SmartComplaintsSection({
   focusComplaintId,
 }: SmartComplaintsSectionProps) {
   const isTe = lang === 'te';
-  const [viewMode, setViewMode] = useState<'list' | 'map' | 'overdue'>('list');
+  const [viewMode, setViewMode] = useState<'list' | 'overdue'>('list');
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'mine'>('all');
   const [trackQuery, setTrackQuery] = useState(focusComplaintId || '');
   const [wardFilter, setWardFilter] = useState(0);
   const [phoneResults, setPhoneResults] = useState<SmartComplaint[] | null>(null);
   const [historyMap, setHistoryMap] = useState<Record<string, ComplaintHistoryEntry[]>>({});
+  const [busyComplaintId, setBusyComplaintId] = useState<string | null>(null);
 
   // Feedback modal
   const [fbTarget, setFbTarget] = useState<SmartComplaint | null>(null);
@@ -183,8 +188,55 @@ export function SmartComplaintsSection({
     }
   };
 
+  const handleCitizenClose = async (c: SmartComplaint) => {
+    if (!user) return;
+    setBusyComplaintId(c.complaintId);
+    try {
+      await closeComplaintByCitizen(c, user);
+      onToast(
+        isTe
+          ? 'మీ ఫిర్యాదు పరిష్కరించబడిందని నిర్ధారించి మూసివేశారు.'
+          : 'Resolution confirmed and complaint closed.',
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to close complaint.', 'error');
+    } finally {
+      setBusyComplaintId(null);
+    }
+  };
+
+  const handleCitizenEscalate = async (c: SmartComplaint) => {
+    if (!user) return;
+    setBusyComplaintId(c.complaintId);
+    try {
+      await escalateComplaint(
+        c,
+        user,
+        isTe
+          ? 'సమస్య పరిష్కారంలో ఆలస్యం కారణంగా సర్పంచ్‌కు ఎస్కలేట్ చేయబడింది.'
+          : 'Escalated to Sarpanch by citizen due to delayed resolution.'
+      );
+      onToast(
+        isTe
+          ? 'ఫిర్యాదు సర్పంచ్ దృష్టికి ఎస్కలేట్ చేయబడింది.'
+          : 'Complaint escalated to the Sarpanch.',
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to escalate complaint.', 'error');
+    } finally {
+      setBusyComplaintId(null);
+    }
+  };
+
+  const myComplaintsCount = user
+    ? complaints.filter((c) => c.reporterUid === user.uid).length
+    : 0;
+
   const baseList = phoneResults !== null ? phoneResults : complaints;
   const filtered = baseList.filter((c) => {
+    if (scopeFilter === 'mine' && user && c.reporterUid !== user.uid) return false;
     if (wardFilter > 0 && c.ward !== wardFilter) return false;
     if (viewMode === 'overdue' && !isComplaintOverdue(c) && !c.escalated) return false;
     const q = trackQuery.trim().toLowerCase();
@@ -323,6 +375,22 @@ export function SmartComplaintsSection({
             ))}
           </select>
 
+          {user && (
+            <button
+              type="button"
+              onClick={() => setScopeFilter((s) => (s === 'mine' ? 'all' : 'mine'))}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border ${
+                scopeFilter === 'mine'
+                  ? 'bg-[#223B38] text-[#F4C44E] border-[#223B38]'
+                  : 'bg-[#EFF5EA] text-[#1B6B3A] border-[#CFE0C7]'
+              }`}
+            >
+              {scopeFilter === 'mine'
+                ? isTe ? `నా ఫిర్యాదులు (${myComplaintsCount})` : `My Complaints (${myComplaintsCount})`
+                : isTe ? `నావి మాత్రమే (${myComplaintsCount})` : `My Complaints (${myComplaintsCount})`}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setViewMode('list')}
@@ -333,19 +401,6 @@ export function SmartComplaintsSection({
             }`}
           >
             {isTe ? `జాబితా (${complaints.length})` : `List (${complaints.length})`}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setViewMode('map')}
-            className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border ${
-              viewMode === 'map'
-                ? 'bg-[#1B6B3A] text-white border-[#1B6B3A]'
-                : 'bg-[#FAF9F3] text-[#162E21] border-[#DFE3D5]'
-            }`}
-          >
-            <MapPin className="w-3.5 h-3.5" />
-            <span>{isTe ? 'మ్యాప్' : 'Map'}</span>
           </button>
 
           <button
@@ -364,9 +419,7 @@ export function SmartComplaintsSection({
       </div>
 
       {/* Content */}
-      {viewMode === 'map' ? (
-        <PublicComplaintMap lang={lang} complaints={complaints} viewer={user} />
-      ) : filtered.length === 0 ? (
+      {filtered.length === 0 ? (
         <div className="bg-white rounded-2xl border border-[#DFE3D5] p-8 text-center text-xs text-[#667B70]">
           {isTe
             ? 'ఇక్కడ ఇంకా AI వాయిస్ ఫిర్యాదులు నమోదు కాలేదు. పైన ఉన్న "మీ సమస్యను చెప్పండి" బటన్ నొక్కి మొదటి ఫిర్యాదు నమోదు చేయండి.'
@@ -526,7 +579,7 @@ export function SmartComplaintsSection({
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-2 pt-1 text-[11px] border-t border-[#EEF2E8]">
+                <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 text-[11px] border-t border-[#EEF2E8]">
                   <button
                     type="button"
                     onClick={() => loadHistory(c.complaintId)}
@@ -537,15 +590,63 @@ export function SmartComplaintsSection({
                       : isTe ? 'టైమ్‌లైన్ చూడండి' : 'View timeline'}
                   </button>
 
-                  {c.status === 'Resolved' && user && (
-                    <button
-                      type="button"
-                      onClick={() => setFbTarget(c)}
-                      className="font-bold text-[#D97724] hover:underline cursor-pointer"
-                    >
-                      {isTe ? 'అభిప్రాయం / మళ్లీ తెరవండి' : 'Feedback / Reopen'}
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {user && c.reporterUid === user.uid && c.status === 'Resolved' && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyComplaintId === c.complaintId}
+                          onClick={() => handleCitizenClose(c)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B6B3A] text-white font-bold cursor-pointer disabled:opacity-60"
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>{isTe ? 'నిర్ధారించి మూసివేయండి' : 'Confirm & Close'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyComplaintId === c.complaintId}
+                          onClick={() => {
+                            setReopen(true);
+                            setSentiment('unhappy');
+                            setFbTarget(c);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-300 bg-red-50 text-red-700 font-bold cursor-pointer disabled:opacity-60"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>{isTe ? 'మళ్లీ తెరవండి' : 'Reopen'}</span>
+                        </button>
+                      </>
+                    )}
+
+                    {user &&
+                      c.reporterUid === user.uid &&
+                      !['Resolved', 'Closed', 'Rejected', 'Escalated'].includes(c.status) &&
+                      overdue && (
+                        <button
+                          type="button"
+                          disabled={busyComplaintId === c.complaintId}
+                          onClick={() => handleCitizenEscalate(c)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FFF6EC] border border-[#F0CFA6] text-[#9A3412] font-bold cursor-pointer disabled:opacity-60"
+                        >
+                          <AlertTriangle className="w-3 h-3" />
+                          <span>{isTe ? 'సర్పంచ్‌కు ఎస్కలేట్' : 'Escalate to Sarpanch'}</span>
+                        </button>
+                      )}
+
+                    {c.status === 'Resolved' && user && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReopen(false);
+                          setSentiment('happy');
+                          setFbTarget(c);
+                        }}
+                        className="font-bold text-[#D97724] hover:underline cursor-pointer"
+                      >
+                        {isTe ? 'అభిప్రాయం ఇవ్వండి' : 'Rate & Feedback'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {history && history.length > 0 && (

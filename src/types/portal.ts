@@ -5,7 +5,6 @@ export type TabId =
   | 'home'
   | 'funds'
   | 'scheme'
-  | 'services'
   | 'community'
   | 'temples'
   | 'wards'
@@ -14,11 +13,15 @@ export type TabId =
   | 'downloads'
   | 'settings'
   | 'dashboard'
+  | 'ward'
+  | 'sarpanch'
+  | 'admin'
   | 'login-public'
   | 'login-ward'
-  | 'login-sarpanch';
+  | 'login-sarpanch'
+  | 'login-admin';
 
-export type RoleType = 'public' | 'ward' | 'sarpanch';
+export type RoleType = 'public' | 'ward' | 'sarpanch' | 'secretary' | 'admin';
 export type SmartUserRole = 'citizen' | 'ward_member' | 'sarpanch' | 'secretary' | 'admin';
 
 export interface SessionRole {

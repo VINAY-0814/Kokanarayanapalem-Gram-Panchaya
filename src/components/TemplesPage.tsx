@@ -18,18 +18,15 @@ import {
   Search,
   ShieldCheck,
   Upload,
-  Users,
   Wrench,
   XCircle,
 } from 'lucide-react';
 import type { Lang } from '../types/portal';
 import type {
-  CommitteeDesignation,
   DonationCategory,
   MaintenancePriority,
   MaintenanceStatus,
   TempleAuditLog,
-  TempleCommitteeMember,
   TempleDonation,
   TempleEvent,
   TempleEventStatus,
@@ -39,14 +36,11 @@ import type {
   TempleId,
   TempleMaintenanceRequest,
   TemplePaymentMethod,
-  TemplePermissions,
   TempleProfile,
   TempleReceipt,
 } from '../types/temple';
 import type { SmartUserProfile } from '../lib/firestoreService';
 import {
-  COMMITTEE_DESIGNATIONS,
-  DEFAULT_COMMITTEE_PERMISSIONS,
   DONATION_CATEGORIES,
   EVENT_TYPES,
   EXPENSE_CATEGORIES,
@@ -60,11 +54,9 @@ import {
   fetchTempleAuditLogs,
   initializeOfficialTemplesInFirestore,
   recordTempleDonationTx,
-  saveTempleCommitteeMember,
   saveTempleEvent,
   submitTempleExpenseTx,
   subscribeTempleNotifications,
-  subscribeTempleCommittee,
   subscribeTempleDonations,
   subscribeTempleEvents,
   subscribeTempleExpenses,
@@ -83,7 +75,7 @@ import { TempleReceiptModal } from './TempleReceiptModal';
 import { TempleReportsModal } from './TempleReportsModal';
 import { TempleInventoryPanel } from './TempleInventoryPanel';
 
-type TempleSubTab = 'overview' | 'finance' | 'maintenance' | 'inventory' | 'committee' | 'events' | 'audit';
+type TempleSubTab = 'overview' | 'finance' | 'maintenance' | 'inventory' | 'events' | 'audit';
 
 interface TemplesPageProps {
   lang: Lang;
@@ -112,7 +104,6 @@ export function TemplesPage({
   const [donations, setDonations] = useState<TempleDonation[]>([]);
   const [expenses, setExpenses] = useState<TempleExpense[]>([]);
   const [maintenance, setMaintenance] = useState<TempleMaintenanceRequest[]>([]);
-  const [committee, setCommittee] = useState<TempleCommitteeMember[]>([]);
   const [events, setEvents] = useState<TempleEvent[]>([]);
   const [auditLogs, setAuditLogs] = useState<TempleAuditLog[]>([]);
   const [templeNotifs, setTempleNotifs] = useState<
@@ -133,7 +124,6 @@ export function TemplesPage({
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const [eventOpen, setEventOpen] = useState(false);
-  const [committeeOpen, setCommitteeOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [maintUpdateTarget, setMaintUpdateTarget] = useState<TempleMaintenanceRequest | null>(null);
   const [busy, setBusy] = useState(false);
@@ -170,17 +160,19 @@ export function TemplesPage({
   const isRealSarpanch = smartUser?.role === 'sarpanch';
   const isAdminEffective = isRealAdmin;
   const isSarpanchEffective = isRealSarpanch;
+  const canExportCsv = Boolean(
+    smartUser && smartUser.isActive !== false && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role)
+  );
 
   const activeTemples = temples;
   const activeDonations = donations;
   const activeExpenses = expenses;
   const activeMaintenance = maintenance;
-  const activeCommittee = committee;
   const activeEvents = events;
   const activeAuditLogs = auditLogs;
 
-  // Determine user's explicit temple committee permissions (never auto-granted to Sarpanch/Ward Members!)
-  const getPermissionsFor = (tid: TempleId) => {
+  // Temple management permissions (Admin manages records; Sarpanch has read-only finance & audit view)
+  const getPermissionsFor = (_tid: TempleId) => {
     if (isAdminEffective) {
       return {
         canViewFinance: true,
@@ -190,23 +182,16 @@ export function TemplesPage({
         canManageMaintenance: true,
         canManageEvents: true,
         canEditProfile: true,
-        canManageCommittee: true,
       };
     }
-    const mine = smartUser
-      ? activeCommittee.find(
-          (m) => m.templeId === tid && m.linkedUid === smartUser.uid && m.isActive && m.verified
-        )
-      : undefined;
     return {
-      canViewFinance: isSarpanchEffective || Boolean(mine?.permissions?.canViewFinance),
-      canRecordDonations: Boolean(mine?.permissions?.canRecordDonations),
-      canSubmitExpenses: Boolean(mine?.permissions?.canSubmitExpenses),
-      canApproveExpenses: Boolean(mine?.permissions?.canApproveExpenses),
-      canManageMaintenance: Boolean(mine?.permissions?.canManageMaintenance),
-      canManageEvents: Boolean(mine?.permissions?.canManageEvents),
+      canViewFinance: isSarpanchEffective,
+      canRecordDonations: false,
+      canSubmitExpenses: false,
+      canApproveExpenses: false,
+      canManageMaintenance: false,
+      canManageEvents: false,
       canEditProfile: false,
-      canManageCommittee: false,
     };
   };
 
@@ -217,7 +202,6 @@ export function TemplesPage({
       subscribeTempleDonations('all', setDonations),
       subscribeTempleExpenses('all', isRealAdmin || isRealSarpanch, setExpenses),
       subscribeTempleMaintenance('all', setMaintenance),
-      subscribeTempleCommittee(isRealAdmin || isRealSarpanch, setCommittee),
       subscribeTempleEvents('all', setEvents),
     ];
     return () => unsubs.forEach((u) => u());
@@ -308,20 +292,9 @@ export function TemplesPage({
   const [evtBudget, setEvtBudget] = useState('');
   const [evtActual, setEvtActual] = useState('');
   const [evtDonations, setEvtDonations] = useState('');
-  const [evtCommittee, setEvtCommittee] = useState('');
   const [evtStatus, setEvtStatus] = useState<TempleEventStatus>('Upcoming');
   const [evtNotify, setEvtNotify] = useState(true);
   const [evtPosterFile, setEvtPosterFile] = useState<File | null>(null);
-
-  const [comName, setComName] = useState('');
-  const [comNameTe, setComNameTe] = useState('');
-  const [comDesig, setComDesig] = useState<CommitteeDesignation>('Committee Member');
-  const [comResp, setComResp] = useState('');
-  const [comPhone, setComPhone] = useState('');
-  const [comEmail, setComEmail] = useState('');
-  const [comUid, setComUid] = useState('');
-  const [comPublic, setComPublic] = useState(true);
-  const [comPerms, setComPerms] = useState<TemplePermissions>({ ...DEFAULT_COMMITTEE_PERMISSIONS });
 
   const [profLocation, setProfLocation] = useState('');
   const [profLocationTe, setProfLocationTe] = useState('');
@@ -631,43 +604,6 @@ export function TemplesPage({
     }
   };
 
-  const handleSaveCommittee = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!selectedTemple || !comName.trim() || !smartUser) return;
-    setBusy(true);
-    try {
-      await saveTempleCommitteeMember(
-        {
-          templeId: selectedTemple.id,
-          name: comName,
-          nameTe: comNameTe,
-          designation: comDesig,
-          responsibilities: comResp,
-          linkedUid: comUid,
-          isActive: true,
-          publishPublic: comPublic,
-          verified: true,
-          permissions: comPerms,
-        },
-        { verifiedPhone: comPhone, verifiedEmail: comEmail },
-        smartUser
-      );
-      setCommitteeOpen(false);
-      setComName('');
-      setComNameTe('');
-      setComResp('');
-      setComPhone('');
-      setComEmail('');
-      setComUid('');
-      setComPerms({ ...DEFAULT_COMMITTEE_PERMISSIONS });
-      onToast(isTe ? 'కమిటీ సభ్యుడు నమోదయ్యారు!' : 'Committee member registered!', 'success');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed', 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleSaveEvent = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedTemple || !evtName.trim() || !smartUser) return;
@@ -694,7 +630,7 @@ export function TemplesPage({
           estimatedBudget: Math.max(0, Number(evtBudget) || 0),
           actualExpenditure: Math.max(0, Number(evtActual) || 0),
           donationsCollected: Math.max(0, Number(evtDonations) || 0),
-          organizingCommittee: evtCommittee,
+          organizingCommittee: '',
           status: evtStatus,
           notifyCitizens: evtNotify,
         },
@@ -708,7 +644,6 @@ export function TemplesPage({
       setEvtBudget('');
       setEvtActual('');
       setEvtDonations('');
-      setEvtCommittee('');
       setEvtPosterFile(null);
       onToast(isTe ? 'ఉత్సవం / కార్యక్రమం సేవ్ అయింది!' : 'Festival / event saved!', 'success');
     } catch (err) {
@@ -730,10 +665,6 @@ export function TemplesPage({
   const tMaintenance = useMemo(
     () => (selectedTempleId ? activeMaintenance.filter((m) => m.templeId === selectedTempleId) : []),
     [activeMaintenance, selectedTempleId]
-  );
-  const tCommittee = useMemo(
-    () => (selectedTempleId ? activeCommittee.filter((c) => c.templeId === selectedTempleId) : []),
-    [activeCommittee, selectedTempleId]
   );
   const tEvents = useMemo(
     () => (selectedTempleId ? activeEvents.filter((ev) => ev.templeId === selectedTempleId) : []),
@@ -974,8 +905,7 @@ export function TemplesPage({
     { id: 'overview', label: isTe ? 'ప్రొఫైల్' : 'Overview', Icon: ClipboardList },
     { id: 'finance', label: isTe ? 'నిధులు & చార్టులు' : 'Finances & Charts', Icon: IndianRupee },
     { id: 'maintenance', label: isTe ? 'మరమ్మతులు' : 'Maintenance', Icon: Wrench },
-    { id: 'inventory', label: isTe ? 'సామగ్రి & సమావేశాలు' : 'Inventory & Meetings', Icon: Package },
-    { id: 'committee', label: isTe ? 'కమిటీ' : 'Committee', Icon: Users },
+    { id: 'inventory', label: isTe ? 'సామగ్రి నిల్వ' : 'Inventory', Icon: Package },
     { id: 'events', label: isTe ? 'ఉత్సవాలు' : 'Festivals', Icon: Calendar },
     { id: 'audit', label: isTe ? 'ఆడిట్ & హెచ్చరికలు' : 'Audit & Alerts', Icon: ShieldCheck },
   ];
@@ -1000,7 +930,11 @@ export function TemplesPage({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DFE3D5] bg-white hover:border-[#1B6B3A] text-xs font-semibold text-[#162E21] cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-[#1B6B3A]" />
-            <span>{isTe ? 'నివేదికలు (CSV/PDF)' : 'Reports (CSV/PDF)'}</span>
+            <span>
+              {canExportCsv
+                ? isTe ? 'నివేదికలు (CSV/PDF)' : 'Reports (CSV/PDF)'
+                : isTe ? 'నివేదికలు (PDF)' : 'Reports (PDF)'}
+            </span>
           </button>
           {perms?.canEditProfile && (
             <button
@@ -1507,61 +1441,7 @@ export function TemplesPage({
         </div>
       )}
 
-      {/* SUB-TAB 4: MANAGEMENT COMMITTEE */}
-      {subTab === 'committee' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-bold text-[#162E21]">
-                {isTe ? 'ఆలయ నిర్వహణ కమిటీ' : 'Temple Management Committee'}
-              </h3>
-              <p className="text-xs text-[#5C7065]">
-                {isTe
-                  ? 'ధృవీకరించిన సభ్యులు మాత్రమే నమోదు చేయబడతారు. సర్పంచ్ లేదా వార్డు సభ్యులు స్వయంచాలకంగా చేర్చబడరు.'
-                  : 'Only verified members are listed. Sarpanch and Ward Members are never auto-assigned without explicit authorization.'}
-              </p>
-            </div>
-            {perms?.canManageCommittee && (
-              <button
-                type="button"
-                onClick={() => setCommitteeOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-semibold cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{isTe ? 'సభ్యుడిని జోడించండి' : 'Register Member'}</span>
-              </button>
-            )}
-          </div>
-
-          {tCommittee.length === 0 ? (
-            <div className="bg-white border border-[#DFE3D5] rounded-xl p-8 text-center text-xs text-[#5C7065]">
-              {isTe
-                ? 'ధృవీకరించిన కమిటీ సభ్యులు ఇంకా నమోదు కాలేదు. అడ్మిన్ నమోదు చేయవచ్చు.'
-                : 'No verified committee members registered yet. Authorized administrators can add them.'}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {tCommittee.map((m) => (
-                <article key={m.id} className="bg-white border border-[#DFE3D5] rounded-xl p-5 space-y-2 text-xs">
-                  <div className="font-bold text-sm text-[#162E21]">{isTe ? m.nameTe || m.name : m.name}</div>
-                  <div className="text-[#D97724] font-semibold">{m.designation}</div>
-                  {m.responsibilities && <p className="text-[#455B50]">{m.responsibilities}</p>}
-                  <div className="pt-2 border-t border-[#ECEFE6] flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-[#5C7065]">
-                    {m.permissions.canViewFinance && <span>View Finance</span>}
-                    {m.permissions.canRecordDonations && <span>· Donations</span>}
-                    {m.permissions.canSubmitExpenses && <span>· Submit Exp.</span>}
-                    {m.permissions.canApproveExpenses && <span>· Approve Exp.</span>}
-                    {m.permissions.canManageMaintenance && <span>· Maintenance</span>}
-                    {m.permissions.canManageEvents && <span>· Events</span>}
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* SUB-TAB 5: FESTIVALS & EVENTS */}
+      {/* SUB-TAB 4: FESTIVALS & EVENTS */}
       {subTab === 'events' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1639,7 +1519,7 @@ export function TemplesPage({
         </div>
       )}
 
-      {/* SUB-TAB: INVENTORY & COMMITTEE MEETINGS */}
+      {/* SUB-TAB: INVENTORY */}
       {subTab === 'inventory' && (
         <TempleInventoryPanel
           lang={lang}
@@ -1661,7 +1541,7 @@ export function TemplesPage({
             </div>
             {!perms?.canViewFinance ? (
               <div className="text-xs text-[#5C7065] py-4">
-                {isTe ? 'ఆడిట్ రికార్డులు అడ్మిన్ మరియు అధికారిక కమిటీ సభ్యులకే పరిమితం.' : 'Audit history is restricted to authorized Admin and temple committee members.'}
+                {isTe ? 'ఆడిట్ రికార్డులు అడ్మిన్ మరియు సర్పంచ్‌కే పరిమితం.' : 'Audit history is restricted to authorized Admin and Sarpanch accounts.'}
               </div>
             ) : activeAuditLogs.filter((l) => l.templeId === selectedTemple.id).length === 0 ? (
               <div className="text-xs text-[#5C7065] py-4">{isTe ? 'ఇంకా ఆడిట్ ఎంట్రీలు లేవు.' : 'No audit entries recorded yet.'}</div>
@@ -1904,74 +1784,6 @@ export function TemplesPage({
       </Modal>
 
       <Modal
-        open={committeeOpen}
-        onClose={() => setCommitteeOpen(false)}
-        title={isTe ? 'కమిటీ సభ్యుడిని నమోదు చేయండి' : 'Register Verified Committee Member'}
-        maxWidth="max-w-lg"
-      >
-        <form onSubmit={handleSaveCommittee} className="space-y-3 text-xs">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-semibold mb-1">{isTe ? 'పేరు (English) *' : 'Name (English) *'}</label>
-              <input type="text" required value={comName} onChange={(e) => setComName(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5] bg-[#FAF9F3]" />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">{isTe ? 'పేరు (తెలుగు)' : 'Name (Telugu)'}</label>
-              <input type="text" value={comNameTe} onChange={(e) => setComNameTe(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5] bg-[#FAF9F3]" />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-semibold mb-1">{isTe ? 'హోదా' : 'Designation'}</label>
-              <select value={comDesig} onChange={(e) => setComDesig(e.target.value as CommitteeDesignation)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5] bg-[#FAF9F3]">
-                {COMMITTEE_DESIGNATIONS.map((d) => <option key={d.key} value={d.key}>{isTe ? `${d.te} (${d.key})` : d.key}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">{isTe ? 'లింక్ చేసిన Firebase UID' : 'Linked Firebase UID'}</label>
-              <input type="text" value={comUid} onChange={(e) => setComUid(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5] bg-[#FAF9F3] font-mono text-[11px]" />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-semibold mb-1">{isTe ? 'ధృవీకరించిన ఫోన్ (గోప్యం)' : 'Verified Phone (Private)'}</label>
-              <input type="text" value={comPhone} onChange={(e) => setComPhone(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5] bg-[#FAF9F3]" />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">{isTe ? 'ఇమెయిల్ (గోప్యం)' : 'Verified Email (Private)'}</label>
-              <input type="email" value={comEmail} onChange={(e) => setComEmail(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5] bg-[#FAF9F3]" />
-            </div>
-          </div>
-          <div>
-            <label className="block font-semibold mb-1">{isTe ? 'బాధ్యతలు' : 'Responsibilities'}</label>
-            <input type="text" value={comResp} onChange={(e) => setComResp(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5] bg-[#FAF9F3]" />
-          </div>
-          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#ECEFE6]">
-            {([
-              ['canViewFinance', 'View Private Finance'],
-              ['canRecordDonations', 'Record Donations'],
-              ['canSubmitExpenses', 'Submit Expenses'],
-              ['canApproveExpenses', 'Approve Expenses'],
-              ['canManageMaintenance', 'Manage Maintenance'],
-              ['canManageEvents', 'Manage Festivals'],
-            ] as Array<[keyof TemplePermissions, string]>).map(([k, lbl]) => (
-              <label key={k} className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={comPerms[k]} onChange={(e) => setComPerms((prev) => ({ ...prev, [k]: e.target.checked }))} />
-                <span>{lbl}</span>
-              </label>
-            ))}
-          </div>
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" checked={comPublic} onChange={(e) => setComPublic(e.target.checked)} />
-            <span>{isTe ? 'పేరు మరియు హోదాను పబ్లిక్‌గా చూపించు (ఫోన్/ఇమెయిల్ ఎప్పుడూ గోప్యం)' : 'Show name & designation publicly (phone/email always stay private)'}</span>
-          </label>
-          <button disabled={busy} type="submit" className="w-full py-2.5 rounded-lg bg-[#1B6B3A] text-white font-semibold cursor-pointer">
-            {isTe ? 'సభ్యుడిని సేవ్ చేయండి' : 'Save Committee Member'}
-          </button>
-        </form>
-      </Modal>
-
-      <Modal
         open={eventOpen}
         onClose={() => setEventOpen(false)}
         title={isTe ? 'ఉత్సవం / కార్యక్రమం నమోదు' : 'Add Festival or Event'}
@@ -2029,10 +1841,6 @@ export function TemplesPage({
               <label className="block font-semibold mb-1">{isTe ? 'సేకరించిన విరాళాలు' : 'Donations'}</label>
               <input type="number" min="0" value={evtDonations} onChange={(e) => setEvtDonations(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5] bg-[#FAF9F3] tabular-nums" />
             </div>
-          </div>
-          <div>
-            <label className="block font-semibold mb-1">{isTe ? 'నిర్వహణ కమిటీ' : 'Organizing Committee'}</label>
-            <input type="text" value={evtCommittee} onChange={(e) => setEvtCommittee(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5] bg-[#FAF9F3]" />
           </div>
           <div>
             <label className="block font-semibold mb-1">{isTe ? 'వివరణ (English)' : 'Description (English)'}</label>
@@ -2146,6 +1954,7 @@ export function TemplesPage({
         expenses={tExpenses}
         maintenance={tMaintenance}
         events={tEvents}
+        canExportCsv={canExportCsv}
         onClose={() => setReportsModalOpen(false)}
       />
     </div>

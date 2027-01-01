@@ -51,29 +51,42 @@ service firebase.storage {
       return firestore.exists(/databases/ai-studio-kokanarayanapale-06763b02-2d59-435b-9530-3db51aca35a5/documents/users/$(request.auth.uid));
     }
 
-    function isUserOfficial() {
+    function isActiveDoc() {
+      return !('isActive' in userDoc().data) || userDoc().data.isActive != false;
+    }
+
+    function isAdmin() {
       return isBootstrappedAdmin() || (
         isVerified()
         && hasUserDoc()
-        && userDoc().data.role in ['admin', 'sarpanch', 'secretary']
+        && isActiveDoc()
+        && userDoc().data.role == 'admin'
       );
+    }
+
+    function isSarpanch() {
+      return isVerified()
+        && hasUserDoc()
+        && isActiveDoc()
+        && userDoc().data.role == 'sarpanch';
+    }
+
+    function isSecretary() {
+      return isVerified()
+        && hasUserDoc()
+        && isActiveDoc()
+        && userDoc().data.role == 'secretary';
+    }
+
+    function isUserOfficial() {
+      return isAdmin() || isSarpanch() || isSecretary();
     }
 
     function isWardMember() {
       return isVerified()
         && hasUserDoc()
+        && isActiveDoc()
         && userDoc().data.role == 'ward_member';
-    }
-
-    function hasTemplePerm(templeId, permKey) {
-      return isBootstrappedAdmin() || (
-        isVerified()
-        && templeId in ['shivalayam', 'ramalayam', 'anjaneya']
-        && firestore.exists(/databases/ai-studio-kokanarayanapale-06763b02-2d59-435b-9530-3db51aca35a5/documents/temple_committee/$(templeId + '_' + request.auth.uid))
-        && firestore.get(/databases/ai-studio-kokanarayanapale-06763b02-2d59-435b-9530-3db51aca35a5/documents/temple_committee/$(templeId + '_' + request.auth.uid)).data.isActive == true
-        && firestore.get(/databases/ai-studio-kokanarayanapale-06763b02-2d59-435b-9530-3db51aca35a5/documents/temple_committee/$(templeId + '_' + request.auth.uid)).data.verified == true
-        && firestore.get(/databases/ai-studio-kokanarayanapale-06763b02-2d59-435b-9530-3db51aca35a5/documents/temple_committee/$(templeId + '_' + request.auth.uid)).data.permissions[permKey] == true
-      );
     }
 
     // Citizen complaint attachments (isolated to owner, ward members, and officials)
@@ -139,17 +152,17 @@ service firebase.storage {
     match /temples/{templeId}/public/{fileName} {
       allow read: if templeId in ['shivalayam', 'ramalayam', 'anjaneya'];
       allow create: if templeId in ['shivalayam', 'ramalayam', 'anjaneya']
-        && (isUserOfficial() || hasTemplePerm(templeId, 'canManageEvents') || hasTemplePerm(templeId, 'canManageMaintenance'))
+        && isUserOfficial()
         && ((isImage() && isSafeSize(10)) || (isVideo() && isSafeSize(25)));
       allow update: if false;
       allow delete: if isUserOfficial();
     }
 
-    // Temple private financial invoices / bills — Sarpanch, Secretary, and Admin ONLY (immutable once uploaded)
+    // Temple private financial invoices / bills — Admin & Sarpanch read-only oversight, Secretary & Admin upload, immutable once uploaded
     match /temples/{templeId}/invoices/{fileName} {
-      allow read: if templeId in ['shivalayam', 'ramalayam', 'anjaneya'] && isUserOfficial();
+      allow read: if templeId in ['shivalayam', 'ramalayam', 'anjaneya'] && (isAdmin() || isSarpanch() || isSecretary());
       allow create: if templeId in ['shivalayam', 'ramalayam', 'anjaneya']
-        && isUserOfficial()
+        && (isAdmin() || isSecretary())
         && isAllowedDocument()
         && isSafeSize(10);
       allow update: if false;

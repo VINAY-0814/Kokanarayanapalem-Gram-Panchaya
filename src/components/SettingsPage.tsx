@@ -9,7 +9,7 @@ import type {
   TeFont,
   TextSize,
 } from '../types/portal';
-import type { SmartAnnouncement, SmartUserProfile } from '../lib/firestoreService';
+import { publishVoiceAnnouncement, type SmartAnnouncement, type SmartUserProfile } from '../lib/firestoreService';
 import { Modal } from './Modal';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ReadAloudButton } from './ReadAloudButton';
@@ -51,7 +51,6 @@ export function SettingsPage({
   onToggleHighContrast,
   onChangeTeFont,
   onChangeTextSize,
-  onAddAnnouncement,
   onDeleteAnnouncement,
   onResetDemoData,
   onSwitchTab,
@@ -60,10 +59,12 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const isTe = lang === 'te';
   const isOfficial = Boolean(
-    smartUser && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role)
+    smartUser && smartUser.isActive !== false && ['admin', 'sarpanch', 'secretary'].includes(smartUser.role)
   );
-  const canPost =
-    isOfficial || Boolean(smartUser && smartUser.role === 'ward_member');
+  const isAdmin = Boolean(
+    smartUser && smartUser.isActive !== false && smartUser.role === 'admin'
+  );
+  const canPost = isOfficial;
 
   const [showAddAnn, setShowAddAnn] = useState(false);
   const [aTitle, setATitle] = useState('');
@@ -71,26 +72,45 @@ export function SettingsPage({
   const [aPriority, setAPriority] = useState<'normal' | 'urgent'>('normal');
   const [confirmReset, setConfirmReset] = useState(false);
 
-  const handleSaveAnnouncement = (e: FormEvent) => {
+  const [savingAnn, setSavingAnn] = useState(false);
+
+  const handleSaveAnnouncement = async (e: FormEvent) => {
     e.preventDefault();
     if (!aTitle.trim() || !aBody.trim()) return;
-    const newAnn: Announcement = {
-      id: `ANN-${Date.now().toString().slice(-4)}`,
-      date: new Date().toISOString().slice(0, 10),
-      priority: aPriority,
-      title: aTitle.trim(),
-      titleTe: aTitle.trim(),
-      body: aBody.trim(),
-      bodyTe: aBody.trim(),
-      postedBy: role.name || 'Sarpanch',
-      postedByTe: role.name || 'సర్పంచ్',
-      ward: role.ward || 0,
-    };
-    onAddAnnouncement(newAnn);
-    setShowAddAnn(false);
-    setATitle('');
-    setABody('');
-    onToast(isTe ? 'ప్రకటన ప్రచురించబడింది!' : 'Announcement published!', 'success');
+    if (!smartUser || !canPost) {
+      onToast(
+        isTe ? 'ప్రకటన ప్రచురించడానికి అధికారిక లాగిన్ అవసరం.' : 'Official sign-in is required to publish announcements.',
+        'error'
+      );
+      return;
+    }
+    setSavingAnn(true);
+    try {
+      await publishVoiceAnnouncement({
+        actor: smartUser,
+        titleTe: aTitle.trim(),
+        titleEn: aTitle.trim(),
+        bodyTe: aBody.trim(),
+        bodyEn: aBody.trim(),
+        priority: aPriority,
+        ward: smartUser.role === 'ward_member' ? smartUser.ward : 0,
+      });
+      setShowAddAnn(false);
+      setATitle('');
+      setABody('');
+      onToast(isTe ? 'ప్రకటన Firestore లో ప్రచురించబడింది!' : 'Announcement published live to Firestore!', 'success');
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? err.message
+          : isTe
+            ? 'ప్రకటన ప్రచురించడం విఫలమైంది.'
+            : 'Unable to publish announcement.',
+        'error'
+      );
+    } finally {
+      setSavingAnn(false);
+    }
   };
 
   return (
@@ -296,8 +316,8 @@ export function SettingsPage({
         </section>
       </div>
 
-      {/* Bilingual Launch Readiness Checklist (Officials Only) */}
-      {isOfficial && smartUser && (
+      {/* Bilingual Launch Readiness Checklist (Admin Only) */}
+      {isAdmin && smartUser && (
         <LaunchChecklistCard
           lang={lang}
           smartUser={smartUser}
@@ -427,7 +447,9 @@ export function SettingsPage({
           <textarea required rows={3} placeholder={isTe ? 'పూర్తి వివరాలు *' : 'Details *'} value={aBody} onChange={(e) => setABody(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-[#DFE3D5]" />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setShowAddAnn(false)} className="px-4 py-2 rounded-lg border border-[#DFE3D5] text-xs font-semibold cursor-pointer">{isTe ? 'రద్దు' : 'Cancel'}</button>
-            <button type="submit" className="px-4 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-semibold cursor-pointer">{isTe ? 'ప్రచురించండి' : 'Publish'}</button>
+            <button type="submit" disabled={savingAnn} className="px-4 py-2 rounded-lg bg-[#1B6B3A] text-white text-xs font-semibold cursor-pointer disabled:opacity-60">
+              {savingAnn ? (isTe ? 'ప్రచురిస్తోంది...' : 'Publishing...') : (isTe ? 'ప్రచురించండి' : 'Publish')}
+            </button>
           </div>
         </form>
       </Modal>

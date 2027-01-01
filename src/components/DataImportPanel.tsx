@@ -9,7 +9,7 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
-import type { Beneficiary, Lang, LedgerEntry, TaxType, Ward } from '../types/portal';
+import type { Beneficiary, Lang, LedgerEntry, Ward } from '../types/portal';
 import type { SmartUserProfile } from '../lib/firestoreService';
 import {
   batchVerifyBeneficiariesInFirestore,
@@ -19,10 +19,6 @@ import {
   saveBulkLedgerToFirestore,
   saveBulkWardsToFirestore,
 } from '../lib/villageStore';
-import {
-  lookupCitizenByContact,
-  saveBulkTaxReceiptsToFirestore,
-} from '../lib/servicesStore';
 
 interface DataImportPanelProps {
   lang: Lang;
@@ -33,25 +29,7 @@ interface DataImportPanelProps {
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
 
-type ImportKind = 'beneficiaries' | 'ledger' | 'wards' | 'taxes';
-
-interface PreviewTaxRow {
-  rowNum: number;
-  id: string;
-  houseId: string;
-  ownerName: string;
-  ownerNameTe?: string;
-  ward: number;
-  taxType: TaxType;
-  assessmentYear: string;
-  amount: number;
-  citizenContact: string;
-  matchedUid?: string;
-  matchedLabel?: string;
-  lookupDone: boolean;
-  warnings: string[];
-  selected: boolean;
-}
+type ImportKind = 'beneficiaries' | 'ledger' | 'wards';
 
 interface PreviewBeneficiaryRow {
   rowNum: number;
@@ -180,8 +158,6 @@ export function DataImportPanel({
   const [benRows, setBenRows] = useState<PreviewBeneficiaryRow[]>([]);
   const [ledgerRows, setLedgerRows] = useState<PreviewLedgerRow[]>([]);
   const [wardRows, setWardRows] = useState<PreviewWardRow[]>([]);
-  const [taxRows, setTaxRows] = useState<PreviewTaxRow[]>([]);
-  const [taxLinkingBusy, setTaxLinkingBusy] = useState(false);
   const [importing, setImporting] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -221,12 +197,6 @@ export function DataImportPanel({
         ['id', 'date', 'type', 'category', 'desc', 'descTe', 'reason', 'benefit', 'ward', 'party', 'amount', 'by'],
         ['TXN-501', '2026-12-29', 'expense', 'Water Supply', 'Borewell motor repair', 'బోరువెల్ మోటార్ మరమ్మత్తు', 'Pump failure', '240 households', '3', 'Sri Venkateswara Electricals', '18500', 'Sarpanch']
       );
-    } else if (importKind === 'taxes') {
-      downloadCsvTemplate(
-        'kokanarayanapalem_tax_roll_template.csv',
-        ['id', 'houseId', 'ownerName', 'ownerNameTe', 'ward', 'taxType', 'assessmentYear', 'amount', 'citizenContact'],
-        ['TAX-2026-001', 'H-1-045', 'Rama Rao', 'రామారావు', '1', 'House Tax', '2026-27', '450', '9848001122']
-      );
     } else {
       downloadCsvTemplate(
         'kokanarayanapalem_wards_template.csv',
@@ -242,7 +212,6 @@ export function DataImportPanel({
     setBenRows([]);
     setLedgerRows([]);
     setWardRows([]);
-    setTaxRows([]);
 
     if (!file.name.toLowerCase().endsWith('.csv')) {
       onToast(
@@ -367,99 +336,6 @@ export function DataImportPanel({
           isTe ? `${parsed.length} లెడ్జర్ వరుసలు ప్రివ్యూలో ఉన్నాయి.` : `Loaded ${parsed.length} ledger rows for preview.`,
           'success'
         );
-      } else if (importKind === 'taxes') {
-        const seenIds = new Set<string>();
-        const parsed: PreviewTaxRow[] = limited.map((r, idx) => {
-          const rawId =
-            getStr(r, ['id', 'billid', 'taxid', 'receiptid']) ||
-            `TAX-${Date.now().toString(36).toUpperCase().slice(-5)}-${idx + 1}`;
-          const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64);
-          const houseId = getStr(r, ['houseid', 'house_id', 'houseno', 'doorno']).toUpperCase();
-          const ownerName = getStr(r, ['ownername', 'owner_name', 'owner', 'name']);
-          const ownerNameTe = getStr(r, ['ownernamete', 'owner_name_te', 'namete']);
-          const wardRaw = Number(getStr(r, ['ward', 'wardno', 'ward_no'])) || 0;
-          const ward = wardRaw >= 1 && wardRaw <= 8 ? wardRaw : 1;
-          const typeRaw = getStr(r, ['taxtype', 'tax_type', 'type']).toLowerCase();
-          const taxType: TaxType = typeRaw.includes('water') || typeRaw.includes('నీటి') ? 'Water Tax' : 'House Tax';
-          const assessmentYear = getStr(r, ['assessmentyear', 'year', 'fy']) || '2026-27';
-          const amount = Math.max(0, Math.round(Number(getStr(r, ['amount', 'tax', 'due']).replace(/[^0-9.]/g, '')) || 0));
-          const citizenContact = getStr(r, ['citizencontact', 'contact', 'phone', 'mobile', 'email']);
-          const warnings: string[] = [];
-          if (!houseId) warnings.push(isTe ? 'ఇంటి ID లేదు' : 'Missing House ID');
-          if (!ownerName) warnings.push(isTe ? 'యజమాని పేరు లేదు' : 'Missing owner');
-          if (amount <= 0) warnings.push(isTe ? 'మొత్తం 0' : 'Amount is 0');
-          if (seenIds.has(safeId.toUpperCase())) warnings.push(isTe ? 'డూప్లికేట్ ID' : 'Duplicate ID');
-          seenIds.add(safeId.toUpperCase());
-
-          return {
-            rowNum: idx + 2,
-            id: safeId,
-            houseId,
-            ownerName,
-            ownerNameTe,
-            ward,
-            taxType,
-            assessmentYear,
-            amount,
-            citizenContact,
-            lookupDone: !citizenContact,
-            warnings,
-            selected: Boolean(houseId) && Boolean(ownerName) && amount > 0 && !warnings.includes(isTe ? 'డూప్లికేట్ ID' : 'Duplicate ID'),
-          };
-        });
-        setTaxRows(parsed);
-
-        // Automatically look up verified citizen accounts for rows that supplied phone/email (capped at 60 to be gentle on quota)
-        const toLookup = parsed
-          .map((row, idx) => ({ row, idx }))
-          .filter((x) => Boolean(x.row.citizenContact))
-          .slice(0, 60);
-
-        if (toLookup.length > 0) {
-          setTaxLinkingBusy(true);
-          try {
-            const cache = new Map<string, { uid: string; label: string } | null>();
-            const updates = await Promise.all(
-              toLookup.map(async ({ row, idx }) => {
-                const key = row.citizenContact.trim().toLowerCase();
-                if (!cache.has(key)) {
-                  const hit = await lookupCitizenByContact(row.citizenContact);
-                  cache.set(key, hit ? { uid: hit.uid, label: hit.label } : null);
-                }
-                return { idx, hit: cache.get(key) || null };
-              })
-            );
-            let linkedCount = 0;
-            setTaxRows((prev) =>
-              prev.map((r, i) => {
-                const u = updates.find((x) => x.idx === i);
-                if (!u) return r;
-                if (u.hit) linkedCount += 1;
-                return {
-                  ...r,
-                  lookupDone: true,
-                  matchedUid: u.hit?.uid,
-                  matchedLabel: u.hit?.label,
-                };
-              })
-            );
-            onToast(
-              isTe
-                ? `${parsed.length} పన్ను బిల్లులు లోడ్ అయ్యాయి (${linkedCount} పౌర ఖాతాలకు ఆటో-లింక్ అయింది).`
-                : `Loaded ${parsed.length} tax rows (${linkedCount} auto-linked to verified citizen accounts).`,
-              'success'
-            );
-          } finally {
-            setTaxLinkingBusy(false);
-          }
-        } else {
-          onToast(
-            isTe
-              ? `${parsed.length} పన్ను బిల్లులు ప్రివ్యూలో ఉన్నాయి.`
-              : `Loaded ${parsed.length} tax roll rows for preview.`,
-            'success'
-          );
-        }
       } else {
         const parsed: PreviewWardRow[] = limited
           .map((r, idx) => {
@@ -524,40 +400,6 @@ export function DataImportPanel({
         setFileName('');
         onToast(
           isTe ? `${n} లెడ్జర్ రికార్డులు Firestore లో సేవ్ అయ్యాయి!` : `Imported ${n} ledger entries to Firestore!`,
-          'success'
-        );
-      } else if (importKind === 'taxes') {
-        if (!actorUser) {
-          onToast(isTe ? 'పన్ను రికార్డుల దిగుమతికి అధికారిక లాగిన్ అవసరం.' : 'Official sign-in required for tax import.', 'error');
-          return;
-        }
-        const chosen = taxRows.filter((r) => r.selected && r.houseId && r.ownerName && r.amount > 0);
-        if (!chosen.length) {
-          onToast(isTe ? 'కనీసం ఒక పన్ను బిల్లు వరుసను ఎంచుకోండి.' : 'Select at least one valid tax row.', 'info');
-          return;
-        }
-        const n = await saveBulkTaxReceiptsToFirestore(
-          chosen.map((r) => ({
-            id: r.id,
-            houseId: r.houseId,
-            ownerName: r.ownerName,
-            ownerNameTe: r.ownerNameTe,
-            ownerUid: r.matchedUid,
-            ward: r.ward,
-            taxType: r.taxType,
-            assessmentYear: r.assessmentYear,
-            amount: r.amount,
-            status: 'Pending',
-          })),
-          actorUser
-        );
-        const linkedCount = chosen.filter((r) => Boolean(r.matchedUid)).length;
-        setTaxRows([]);
-        setFileName('');
-        onToast(
-          isTe
-            ? `${n} పన్ను బిల్లులు Firestore లో సేవ్ అయ్యాయి (${linkedCount} పౌర ఖాతాలకు లింక్ అయ్యాయి)!`
-            : `Imported ${n} tax assessments to Firestore (${linkedCount} linked to citizens)!`,
           'success'
         );
       } else {
@@ -650,7 +492,6 @@ export function DataImportPanel({
             <div className="flex items-center gap-2 flex-wrap">
               {([
                 { id: 'beneficiaries', label: isTe ? '₹3,000 లబ్ధిదారులు' : 'Beneficiaries (₹3,000)' },
-                { id: 'taxes', label: isTe ? 'ఇంటి/నీటి పన్ను రోల్' : 'House & Water Tax Roll' },
                 { id: 'ledger', label: isTe ? 'నిధుల లెడ్జర్' : 'Funds Ledger' },
                 { id: 'wards', label: isTe ? '8 వార్డులు' : 'Wards' },
               ] as const).map((k) => (
@@ -662,7 +503,6 @@ export function DataImportPanel({
                     setBenRows([]);
                     setLedgerRows([]);
                     setWardRows([]);
-                    setTaxRows([]);
                     setFileName('');
                   }}
                   className={`px-3 py-1.5 rounded-lg font-semibold border cursor-pointer ${
@@ -826,88 +666,6 @@ export function DataImportPanel({
                         <td className="p-2">{row.data.desc}</td>
                         <td className="p-2 tabular-nums font-bold">₹{row.data.amount.toLocaleString('en-IN')}</td>
                         <td className="p-2">{row.duplicate ? 'Duplicate' : row.warnings[0] || 'OK'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {importKind === 'taxes' && taxRows.length > 0 && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="flex items-center gap-2 text-[#1B6B3A] font-semibold">
-                  {taxLinkingBusy ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <ShieldCheck className="w-4 h-4" />
-                  )}
-                  <span>
-                    {taxLinkingBusy
-                      ? isTe
-                        ? 'పౌర ఖాతాలు ఫోన్/ఇమెయిల్ ద్వారా తనిఖీ అవుతున్నాయి...'
-                        : 'Matching citizen accounts by phone/email…'
-                      : isTe
-                        ? `${taxRows.filter((r) => r.selected).length}/${taxRows.length} ఎంచుకోబడ్డాయి · ${taxRows.filter((r) => r.matchedUid).length} ఆటో-లింక్ అయ్యాయి`
-                        : `${taxRows.filter((r) => r.selected).length}/${taxRows.length} selected · ${taxRows.filter((r) => r.matchedUid).length} auto-linked`}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  disabled={importing || taxLinkingBusy}
-                  onClick={handleCommitImport}
-                  className="px-4 py-2 rounded-lg bg-[#D97724] hover:bg-[#B85D12] disabled:opacity-60 text-white font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  {importing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{isTe ? 'పన్ను బిల్లులు సేవ్ చేయండి' : 'Import Tax Bills'}</span>
-                </button>
-              </div>
-              <div className="overflow-x-auto border border-[#DFE3D5] rounded-xl max-h-72 overflow-y-auto">
-                <table className="w-full text-left border-collapse text-[11px]">
-                  <thead className="bg-[#FAF9F3] sticky top-0 border-b border-[#DFE3D5]">
-                    <tr>
-                      <th className="p-2 w-8" />
-                      <th className="p-2">{isTe ? 'ఇంటి ID' : 'House ID'}</th>
-                      <th className="p-2">{isTe ? 'యజమాని' : 'Owner'}</th>
-                      <th className="p-2">{isTe ? 'వార్డు/రకం' : 'Ward / Type'}</th>
-                      <th className="p-2">₹</th>
-                      <th className="p-2">{isTe ? 'పౌర ఖాతా లింక్' : 'Citizen Link'}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#EEF2E8]">
-                    {taxRows.map((row, idx) => (
-                      <tr key={`${row.id}-${idx}`}>
-                        <td className="p-2">
-                          <input
-                            type="checkbox"
-                            checked={row.selected}
-                            onChange={(e) =>
-                              setTaxRows((prev) =>
-                                prev.map((r, i) => (i === idx ? { ...r, selected: e.target.checked } : r))
-                              )
-                            }
-                          />
-                        </td>
-                        <td className="p-2 font-mono font-bold text-[#162E21]">{row.houseId || '—'}</td>
-                        <td className="p-2">{row.ownerName || '—'}</td>
-                        <td className="p-2">
-                          W{row.ward} · {row.taxType === 'House Tax' ? (isTe ? 'ఇంటి' : 'House') : (isTe ? 'నీటి' : 'Water')}
-                        </td>
-                        <td className="p-2 tabular-nums font-bold">₹{row.amount.toLocaleString('en-IN')}</td>
-                        <td className="p-2">
-                          {row.warnings.length > 0 ? (
-                            <span className="text-[#9A3412] font-semibold">{row.warnings.join(', ')}</span>
-                          ) : row.matchedUid ? (
-                            <span className="text-[#1B6B3A] font-semibold">
-                              {isTe ? `లింక్: ${row.matchedLabel}` : `Linked (${row.matchedLabel})`}
-                            </span>
-                          ) : (
-                            <span className="text-[#667B70]">
-                              {isTe ? 'తర్వాత స్వయంగా క్లెయిమ్ చేయవచ్చు' : 'Unlinked (self-claimable)'}
-                            </span>
-                          )}
-                        </td>
                       </tr>
                     ))}
                   </tbody>

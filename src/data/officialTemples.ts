@@ -2,14 +2,12 @@ import shivalayamImg from '../assets/images/temple_shivalayam_1798697631499.jpg'
 import ramalayamImg from '../assets/images/temple_ramalayam_1798697631931.jpg';
 import anjaneyaImg from '../assets/images/temple_anjaneya_1798697633060.jpg';
 import type {
-  CommitteeDesignation,
   DonationCategory,
   MaintenanceStatus,
   TempleExpenseCategory,
   TempleEventType,
   TempleId,
   TemplePaymentMethod,
-  TemplePermissions,
   TempleProfile,
 } from '../types/temple';
 
@@ -40,9 +38,9 @@ export const OFFICIAL_TEMPLES: TempleProfile[] = [
     timings: '',
     timingsTe: '',
     donationInstructions:
-      'All temple funds are accounted independently from Gram Panchayat government funds. Contact the authorized temple committee before transferring.',
+      'All temple funds are accounted independently from Gram Panchayat government funds. Contact the Panchayat administrator before transferring.',
     donationInstructionsTe:
-      'దేవాలయ నిధులు గ్రామ పంచాయతీ ప్రభుత్వ నిధుల నుండి పూర్తిగా వేరుగా నిర్వహించబడతాయి. విరాళాలకు ముందు ధృవీకరించిన కమిటీని సంప్రదించండి.',
+      'దేవాలయ నిధులు గ్రామ పంచాయతీ ప్రభుత్వ నిధుల నుండి పూర్తిగా వేరుగా నిర్వహించబడతాయి. విరాళాలకు ముందు పంచాయతీ అడ్మిన్‌ను సంప్రదించండి.',
     taxExemptionVerified: false,
     taxExemptionRef: '',
     lowBalanceAlertThreshold: 0,
@@ -97,9 +95,9 @@ export const OFFICIAL_TEMPLES: TempleProfile[] = [
     location: '',
     locationTe: '',
     description:
-      'Village Sri Anjaneya Swamy Temple of Kokanarayanapalem. Authorized administrators may enter verified location, timings, and committee information.',
+      'Village Sri Anjaneya Swamy Temple of Kokanarayanapalem. Authorized administrators may enter verified location, timings, and contact information.',
     descriptionTe:
-      'కొకనారాయణపాలెం గ్రామ శ్రీ ఆంజనేయ స్వామి ఆలయం. ధృవీకరించిన చిరునామా, సమయాలు మరియు కమిటీ వివరాలను అడ్మిన్ నమోదు చేయవచ్చు.',
+      'కొకనారాయణపాలెం గ్రామ శ్రీ ఆంజనేయ స్వామి ఆలయం. ధృవీకరించిన చిరునామా, సమయాలు మరియు సంప్రదింపు వివరాలను అడ్మిన్ నమోదు చేయవచ్చు.',
     maintenanceInfo: '',
     maintenanceInfoTe: '',
     contactVerified: '',
@@ -174,14 +172,6 @@ export const MAINTENANCE_STATUSES: Array<{ key: MaintenanceStatus; te: string }>
   { key: 'Rejected', te: 'తిరస్కరించబడింది' },
 ];
 
-export const COMMITTEE_DESIGNATIONS: Array<{ key: CommitteeDesignation; te: string }> = [
-  { key: 'Temple Committee President', te: 'ఆలయ కమిటీ అధ్యక్షులు' },
-  { key: 'Secretary', te: 'కార్యదర్శి' },
-  { key: 'Treasurer', te: 'కోశాధికారి' },
-  { key: 'Committee Member', te: 'కమిటీ సభ్యులు' },
-  { key: 'Authorized Temple Representative', te: 'అధికారిక ఆలయ ప్రతినిధి' },
-];
-
 export const EVENT_TYPES: Array<{ key: TempleEventType; te: string }> = [
   { key: 'Temple Festival', te: 'ఆలయ పండుగ' },
   { key: 'Annual Celebration', te: 'వార్షిక ఉత్సవం' },
@@ -191,15 +181,6 @@ export const EVENT_TYPES: Array<{ key: TempleEventType; te: string }> = [
   { key: 'Special Darshan', te: 'ప్రత్యేక దర్శనం' },
   { key: 'Community Religious Event', te: 'గ్రామ ధార్మిక కార్యక్రమం' },
 ];
-
-export const DEFAULT_COMMITTEE_PERMISSIONS: TemplePermissions = {
-  canViewFinance: true,
-  canRecordDonations: false,
-  canSubmitExpenses: false,
-  canApproveExpenses: false,
-  canManageMaintenance: false,
-  canManageEvents: false,
-};
 
 export function getTempleDisplayName(temple: Pick<TempleProfile, 'name' | 'nameTe'>, lang: 'te' | 'en'): string {
   return lang === 'te' ? `${temple.nameTe} (${temple.name})` : temple.name;

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bell, BellOff, Check, Volume2, X } from 'lucide-react';
+import { Bell, BellOff, Check, CheckCheck, Volume2, X } from 'lucide-react';
 import type { Lang } from '../types/portal';
 import type { SmartNotification } from '../lib/firestoreService';
 import {
@@ -16,6 +16,7 @@ interface NotificationCenterProps {
   soundEnabled: boolean;
   onToggleSound: () => void;
   onMarkRead: (id: string) => void;
+  onMarkAllRead?: (ids: string[]) => void;
   onOpenComplaint?: (complaintId: string) => void;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
@@ -26,6 +27,7 @@ export function NotificationCenter({
   soundEnabled,
   onToggleSound,
   onMarkRead,
+  onMarkAllRead,
   onOpenComplaint,
   onToast,
 }: NotificationCenterProps) {
@@ -120,9 +122,21 @@ export function NotificationCenter({
                 {isTe ? 'పుష్ అలర్ట్‌లను ఆన్ చేయండి' : 'Enable browser push alerts'}
               </button>
             )}
-            <span className="text-[#667B70]">
-              {isTe ? `${notifications.length} మొత్తం` : `${notifications.length} total`}
-            </span>
+            <div className="flex items-center gap-2">
+              {unreadCount > 0 && onMarkAllRead && (
+                <button
+                  type="button"
+                  onClick={() => onMarkAllRead(notifications.filter((n) => !n.read).map((n) => n.id))}
+                  className="inline-flex items-center gap-1 font-semibold text-[#1B6B3A] hover:underline cursor-pointer"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  <span>{isTe ? 'అన్నీ చదివాను' : 'Mark all read'}</span>
+                </button>
+              )}
+              <span className="text-[#667B70]">
+                {isTe ? `${notifications.length} మొత్తం` : `${notifications.length} total`}
+              </span>
+            </div>
           </div>
 
           <div className="overflow-y-auto divide-y divide-[#EEF2E8] flex-1">

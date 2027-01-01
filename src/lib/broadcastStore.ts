@@ -108,7 +108,7 @@ export function subscribeWardBroadcasts(
   actor: SmartUserProfile | null,
   onData: (items: FirestoreWardBroadcast[]) => void
 ): Unsubscribe {
-  if (!actor || !['admin', 'sarpanch', 'secretary', 'ward_member'].includes(actor.role)) {
+  if (!actor || actor.isActive === false || !['admin', 'sarpanch', 'ward_member'].includes(actor.role)) {
     onData([]);
     return () => undefined;
   }
@@ -132,17 +132,17 @@ export function subscribeWardBroadcastAcks(
   actor: SmartUserProfile | null,
   onData: (items: FirestoreWardBroadcastAck[]) => void
 ): Unsubscribe {
-  if (!actor) {
+  if (!actor || actor.isActive === false) {
     onData([]);
     return () => undefined;
   }
-  const isOfficial = ['admin', 'sarpanch', 'secretary'].includes(actor.role);
-  if (!isOfficial && actor.role !== 'ward_member') {
+  const isBroadcastAdmin = ['admin', 'sarpanch'].includes(actor.role);
+  if (!isBroadcastAdmin && actor.role !== 'ward_member') {
     onData([]);
     return () => undefined;
   }
 
-  const q = isOfficial
+  const q = isBroadcastAdmin
     ? query(collection(db, 'ward_broadcast_acks'), limit(300))
     : query(
         collection(db, 'ward_broadcast_acks'),

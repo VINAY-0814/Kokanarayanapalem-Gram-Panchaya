@@ -6,9 +6,10 @@ interface FooterProps {
   lastUpdated: string;
   onSwitchTab: (tab: TabId) => void;
   onDownloadLedger: () => void;
+  canExportCsv?: boolean;
 }
 
-export function Footer({ lang, lastUpdated, onSwitchTab, onDownloadLedger }: FooterProps) {
+export function Footer({ lang, lastUpdated, onSwitchTab, onDownloadLedger, canExportCsv = false }: FooterProps) {
   const isTe = lang === 'te';
 
   return (
@@ -70,13 +71,15 @@ export function Footer({ lang, lastUpdated, onSwitchTab, onDownloadLedger }: Foo
           >
             {isTe ? 'దేవాలయాలు' : 'Temples'}
           </button>
-          <button
-            type="button"
-            onClick={onDownloadLedger}
-            className="hover:text-[#F4C44E] transition cursor-pointer whitespace-nowrap"
-          >
-            {isTe ? 'CSV డౌన్‌లోడ్' : 'Download CSV'}
-          </button>
+          {canExportCsv && (
+            <button
+              type="button"
+              onClick={onDownloadLedger}
+              className="hover:text-[#F4C44E] transition cursor-pointer whitespace-nowrap"
+            >
+              {isTe ? 'CSV డౌన్‌లోడ్' : 'Download CSV'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onSwitchTab('settings')}
